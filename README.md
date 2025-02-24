@@ -5,13 +5,13 @@ Doodle 是一个高性能的 deepzoom 绘图标注插件。它可以轻松实现
 ### 安装
 
 ```bash
-pnpm install doodle
+pnpm install @wtsml/doodle
 ```
 
 ### 使用
 
 ```js
-import { createDoodle } from "doodle"
+import { createDoodle } from "@wtsml/doodle"
 
 // 创建doodle实例
 const doodle = createDoodle({
