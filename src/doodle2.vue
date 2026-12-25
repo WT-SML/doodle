@@ -692,8 +692,7 @@ onBeforeUnmount(() => {
             <button class="d2-btn" :disabled="!!state.busy" @click="addRects(100000)">100k 矩形</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(100000)">100k 混合</button>
           </div>
-          <div class="d2-divider"></div>
-          <div class="d2-grid d2-grid-2">
+          <div class="d2-grid d2-grid-2" style="margin-top: 8px">
             <button class="d2-btn" @click="copyShapes">复制标注信息</button>
             <button class="d2-btn" @click="clearShapes">清空</button>
           </div>
@@ -720,7 +719,7 @@ onBeforeUnmount(() => {
             <button class="d2-btn" :disabled="!!state.busy" @click="loadCloud(10000)">10k</button>
             <button class="d2-btn ghost" :disabled="!!state.busy || !cloudLoaded" @click="clearCloud">清空</button>
           </div>
-          <div class="d2-cloud-opts" :class="{ disabled: !cloudLoaded }">
+          <div v-if="cloudLoaded" class="d2-cloud-opts">
             <div class="d2-seg">
               <button :class="{ active: state.cloudMode === 'auto' }" @click="setCloudMode('auto')">LOD auto</button>
               <button :class="{ active: state.cloudMode === 'exact' }" @click="setCloudMode('exact')">Exact 全量</button>
@@ -767,7 +766,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div class="d2-query" :class="{ disabled: !cloudLoaded }">
+          <div v-if="cloudLoaded" class="d2-query">
             <div class="d2-label" style="margin-top: 2px">属性查询</div>
             <div class="d2-switch-line">
               <span>仅当前视野</span>
@@ -1036,7 +1035,6 @@ onBeforeUnmount(() => {
 .d2-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .d2-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .d2-grid-4 .d2-btn { padding: 0 3px; }
-.d2-divider { height: 1px; background: #1a2736; margin: 10px 0; }
 .d2-btn {
   box-sizing: border-box; height: 28px; padding: 0 9px; border-radius: 7px;
   cursor: pointer; font-size: 11.5px; font-family: inherit; white-space: nowrap;
@@ -1050,10 +1048,8 @@ onBeforeUnmount(() => {
 .d2-btn.ghost { background: transparent; }
 .d2-btn.full { width: 100%; }
 .d2-cloud-opts {
-  margin-top: 8px; padding: 8px; display: flex; flex-direction: column; gap: 7px;
-  border-radius: 9px; border: 1px solid #1a2736; background: #0c131c;
+  margin-top: 10px; display: flex; flex-direction: column; gap: 8px;
 }
-.d2-cloud-opts.disabled { opacity: 0.55; pointer-events: none; }
 .d2-seg { display: flex; gap: 0; }
 .d2-seg button {
   flex: 1; height: 26px; padding: 0 6px; font-size: 11px; font-family: inherit; cursor: pointer;
@@ -1107,7 +1103,6 @@ onBeforeUnmount(() => {
 .d2-cat.active i { opacity: 1; }
 .d2-cat b { font-weight: 500; color: #a8b9cb; }
 .d2-query { margin-top: 9px; padding-top: 8px; border-top: 1px solid #1a2736; }
-.d2-query.disabled { opacity: 0.55; pointer-events: none; }
 .d2-select {
   box-sizing: border-box; height: 28px; padding: 0 5px; font-size: 11px; font-family: inherit;
   background: #131d2a; color: #b8c6d7; border: 1px solid #26374b; border-radius: 7px;
