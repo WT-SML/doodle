@@ -1,5 +1,5 @@
-// Node self-check for doodle2/point-cloud.js — no browser, no WebGL.
-//   node doodle2/tests/point-cloud.test.mjs
+// Node self-check for doodle/point-cloud.js — no browser, no WebGL.
+//   node doodle/tests/point-cloud.test.mjs
 // Covers: arbitrary bounds, LOD count conservation / centroids / dominant colours,
 //         top-K palette + other bucket, all colour input formats, hit testing vs brute
 //         force, determinism, edge cases, 1M uniform.

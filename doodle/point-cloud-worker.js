@@ -1,4 +1,4 @@
-// Doodle 2.0 — point-cloud Data Worker (module worker; no DOM / Node-only imports).
+// Doodle — point-cloud Data Worker (module worker; no DOM / Node-only imports).
 //
 // Owned by task-9. The matching main-thread client is point-cloud-worker-client.js.
 // Protocol (all messages carry an `id`; one operation per id):

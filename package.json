@@ -1,20 +1,16 @@
 {
   "name": "doodle",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/write-route-pages.mjs",
     "preview": "vite preview",
-    "build-doodle": "rollup -c",
-    "build-doodle2": "rollup -c rollup.v2.config.js",
-    "test-doodle2": "node doodle2/tests/point-cloud.test.mjs && node doodle2/tests/edit-smoke.mjs && node doodle2/tests/point-smoke.mjs && node doodle2/tests/shape-smoke.mjs",
-    "verify-doodle2": "node research/v2-acceptance/run.mjs",
-    "verify-doodle2-round2": "node research/v2-acceptance/round2.mjs",
-    "publish": "copy README.md doodle-dist\\ /Y && cd doodle-dist && npm publish",
-    "patch": "cd doodle-dist && npm version patch",
-    "login": "cd doodle-dist && npm login"
+    "build-lib": "rollup -c",
+    "test": "node doodle/tests/point-cloud.test.mjs && node doodle/tests/edit-smoke.mjs && node doodle/tests/point-smoke.mjs && node doodle/tests/shape-smoke.mjs",
+    "verify": "node research/v2-acceptance/run.mjs",
+    "verify:round2": "node research/v2-acceptance/round2.mjs"
   },
   "dependencies": {
     "@lucide/vue": "^1.96.0",

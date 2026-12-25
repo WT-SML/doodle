@@ -1,8 +1,8 @@
-// Doodle 2.0 — committed annotation shape layer (WebGL2).
+// Doodle — committed annotation shape layer (WebGL2).
 //
 // Scope: the *committed* shapes that Doodle draws as static annotations.  The
 // editing layer (tempShape / hoverShape / anchors) is drawn by
-// doodle2/overlay.js (Canvas2D) and is NOT handled here.
+// doodle/overlay.js (Canvas2D) and is NOT handled here.
 //
 // Supported committed shape types (v1 shape format: {id, type, pos, color}):
 //   rect, circle, ellipse, line, arrow_line, point,

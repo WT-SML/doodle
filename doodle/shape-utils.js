@@ -1,4 +1,4 @@
-// Doodle 2.0 — pure helpers for the committed shape layer (no WebGL / DOM).
+// Doodle — pure helpers for the committed shape layer (no WebGL / DOM).
 //
 // Shape data is the v1 shape format used by doodle/mouse-handler.js:
 //   { id, type, pos, color }
@@ -11,7 +11,7 @@
 //   polygon / closed_path / path: pos = [x0, y0, x1, y1, ...] (flat)
 //
 // `id` may be a number or a string.  Camera objects are the ones returned by
-// cameraFromOsd (doodle2/camera.js): css = M * world + t.  In 2.0 this is a
+// cameraFromOsd (doodle/camera.js): css = M * world + t.  In 2.0 this is a
 // general 2x2 affine matrix (shear / non-uniform scale / flip / rotation all
 // supported); the renderer handles the full matrix.
 //
@@ -294,7 +294,7 @@ export function writePathShape(pts, n, closed, rgba, style, hidden, out, offset)
     o++
   }
 
-  // Round join + round cap: union of per-edge capsules is exact (legacy fast path).
+  // Round join + round cap: union of per-edge capsules is exact (fast path).
   if (join === "round" && cap === "round") {
     const edges = closed ? n : n - 1
     for (let i = 0; i < edges; i++) {

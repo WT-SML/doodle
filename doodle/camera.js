@@ -1,4 +1,4 @@
-// Doodle 2.0 — OSD viewport -> image-pixel -> CSS-pixel camera.
+// Doodle — OSD viewport -> image-pixel -> CSS-pixel camera.
 //
 // All Doodle coordinates (shape.pos, point cloud positions) are expressed in
 // *image pixels* (the same space v1 used: 0..4096 for the local test DZI).

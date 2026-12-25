@@ -1,4 +1,4 @@
-// Doodle 2.0 — WebGL2 read-only point-cloud renderer (instanced SDF quads + LOD).
+// Doodle — WebGL2 read-only point-cloud renderer (instanced SDF quads + LOD).
 //
 // Public API (used by doodle.js / the Doodle facade):
 //

@@ -1,6 +1,6 @@
-// Doodle 2.0 — Playwright smoke / acceptance for point-cloud.js + point-renderer.js
+// Doodle — Playwright smoke / acceptance for point-cloud.js + point-renderer.js
 //
-//   node doodle2/tests/point-smoke.mjs [--dpr=1,2] [--n=1000000] [--no-lock] [--json]
+//   node doodle/tests/point-smoke.mjs [--dpr=1,2] [--n=1000000] [--no-lock] [--json]
 //
 // Starts a fresh page on the Vite dev server (5180, base /doodle/) and drives
 // `window.__pointBench` in point-bench.html:
@@ -35,7 +35,7 @@ const arg = (name, dflt) => {
   return p ? p.slice(name.length + 3) : dflt
 }
 const hasFlag = (name) => process.argv.includes(`--${name}`)
-const PAGE_URL = arg("url", "http://127.0.0.1:5180/doodle/doodle2/tests/point-bench.html")
+const PAGE_URL = arg("url", "http://127.0.0.1:5180/doodle/doodle/tests/point-bench.html")
 const DPRS = arg("dpr", "1,2").split(",").map(Number).filter((n) => n > 0)
 const N = +arg("n", "1000000")
 const NO_LOCK = hasFlag("no-lock")
@@ -340,7 +340,7 @@ async function run() {
 
 try {
   if (NO_LOCK) await run()
-  else await withBenchLock(run, { name: "doodle2-points" })
+  else await withBenchLock(run, { name: "doodle-points" })
 } catch (err) {
   failures.push(`fatal: ${err?.message || err}`)
   console.error(err?.stack || err)

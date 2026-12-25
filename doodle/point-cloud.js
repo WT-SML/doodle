@@ -1,4 +1,4 @@
-// Doodle 2.0 — read-only point cloud data preparation (pure CPU; no DOM/WebGL).
+// Doodle — read-only point cloud data preparation (pure CPU; no DOM/WebGL).
 //
 // `buildPointCloud(input, opts)` turns arbitrary point positions + colours into a
 // compact, GPU-ready dataset:

@@ -1,4 +1,4 @@
-// Doodle 2.0 — DPR-aware Canvas2D editing overlay.
+// Doodle — DPR-aware Canvas2D editing overlay.
 //
 // Draws ONLY the ephemeral edit state: tempShape (being created / edited),
 // hoverShape, anchors, and the optional read-only point-cloud hover ring.
@@ -12,7 +12,7 @@
 // we set the Canvas2D transform to camera*dpr (world/image px -> device px) and
 // divide widths by camera.scale, which is mathematically the same transform.
 //
-// Usage (as wired by doodle2/doodle.js):
+// Usage (as wired by doodle/doodle.js):
 //   const overlay = new EditOverlay(canvas, { strokeWidth: 2, pointRadius: 6, anchorRadius: 5 })
 //   overlay.resize(cssW, cssH, dpr)
 //   overlay.render({ camera, tempShape, hoverShape, anchors, hoverAnchor,

@@ -1,4 +1,4 @@
-// Doodle 2.0 — main-thread client for the point-cloud Data Worker.
+// Doodle — main-thread client for the point-cloud Data Worker.
 //
 //   const client = new PointCloudWorkerClient()              // default module worker
 //   const client = new PointCloudWorkerClient({ workerFactory, chunkBytes }) // injectable

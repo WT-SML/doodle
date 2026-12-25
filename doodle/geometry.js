@@ -1,5 +1,11 @@
+// Doodle edit-layer geometry — adapted from v1 doodle/geometry.js.
+// Behaviour is kept 1:1 with v1. The only change: getHoverShape used to copy the
+// whole `doodle.shapes` array and do O(N) `shapes.find(id)` for every candidate
+// on every mousemove. 2.0 resolves ids through `doodle._shapeById` (Map) with
+// `doodle.tempShape` taking precedence (v1 spliced the original out and pushed
+// the temp clone). A linear fallback remains for facades without the Map.
 import { lineLength, pointInPolygon } from "geometric"
-import { getBounds } from "./bounds"
+import { getBounds } from "./bounds.js"
 
 // 点是否在shape内
 export const pointInShape = (doodle, point, shape, buffer) => {
@@ -168,9 +174,33 @@ export const isPolygonToolToStartPointTooClose = (doodle) => {
   )
 }
 
+// Resolve an id to a shape without v1's `doodle.shapes.find` linear scan.
+// `doodle._shapeById` is the Map maintained by Doodle (id -> committed shape).
+// While editing, `doodle.tempShape` is a clone of a committed shape carrying the
+// same id; v1 removed the original from its copied array and appended tempShape,
+// so the temp clone must win here too.
+// Committed/original shape by id (never the tempShape clone). v1 used
+// `doodle.shapes.find(item => item.id === id)` for "originalShape" in
+// mouse-handler's commit paths; 2.0 uses the Map when available.
+export const getCommittedShape = (doodle, id) => {
+  const byId = doodle._shapeById
+  if (byId && typeof byId.get === "function") {
+    const found = byId.get(id)
+    if (found) return found
+  }
+  // Fallback for facades without a map / stale map: v1 behaviour.
+  return doodle.shapes.find((item) => item.id === id)
+}
+
+export const resolveShape = (doodle, id) => {
+  const temp = doodle.tempShape
+  if (temp && temp.id === id && temp.id !== null && temp.id !== undefined) return temp
+  return getCommittedShape(doodle, id)
+}
+
 // 获取悬浮的shape
 export const getHoverShape = (doodle) => {
-  if (doodle.readonly) return
+  if (doodle.readonly) return null
   let ret = null
   if (doodle.mode !== doodle.tools.move) {
     ret = null
@@ -186,18 +216,9 @@ export const getHoverShape = (doodle) => {
   }
   // 外接矩形的粗略命中
   const cursoryHitBounds = doodle.bounds.search(mouseBounds)
-  // 详细的命中
-  // 修正临时shape
-  const shapes = [...doodle.shapes]
-  if (doodle.tempShape && doodle.tempShape.id) {
-    shapes.splice(
-      shapes.findIndex((item) => item.id === doodle.tempShape.id),
-      1
-    )
-    shapes.push(doodle.tempShape)
-  }
+  // 详细的命中：2.0 用 _shapeById Map 取 shape（v1 为 [...shapes] + shapes.find）
   const detailedHitBounds = cursoryHitBounds.filter((bounds) => {
-    const shape = shapes.find((item) => item.id === bounds.id)
+    const shape = resolveShape(doodle, bounds.id)
     if (shape?.type === doodle.tools.point) {
       return true
     }
@@ -206,15 +227,15 @@ export const getHoverShape = (doodle) => {
   // 返回详细命中中的面积最小的那一个
   if (detailedHitBounds.length) {
     if (detailedHitBounds.length === 1) {
-      ret = shapes.find((item) => item.id === detailedHitBounds[0].id)
+      ret = resolveShape(doodle, detailedHitBounds[0].id)
     }
     detailedHitBounds.sort((a, b) => {
-      const shapeA = shapes.find((item) => item.id === a.id)
-      const shapeB = shapes.find((item) => item.id === b.id)
+      const shapeA = resolveShape(doodle, a.id)
+      const shapeB = resolveShape(doodle, b.id)
       // @ts-ignore
       return getShapeArea(doodle, shapeA) - getShapeArea(doodle, shapeB)
     })
-    ret = shapes.find((item) => item.id === detailedHitBounds[0].id)
+    ret = resolveShape(doodle, detailedHitBounds[0].id)
   }
   // 单个shape只读的控制
   if (ret && ret.readonly) {

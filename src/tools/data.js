@@ -1,4 +1,4 @@
-// Deterministic demo data for Doodle 2.0 (no UUID strings; numeric ids only).
+// Deterministic demo data for Doodle (no UUID strings; numeric ids only).
 export const PALETTE = [
   "#ff5d6c",
   "#ffb454",

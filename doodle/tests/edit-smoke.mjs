@@ -1,15 +1,15 @@
-// Doodle 2.0 edit-layer smoke tests (task-8).
+// Doodle edit-layer smoke tests (task-8).
 //
 // Run from the repo root:
-//   node doodle2/tests/edit-smoke.mjs
+//   node doodle/tests/edit-smoke.mjs
 //
 // Part A (always): pure-Node tests for bounds/geometry/mouse-handler against a
-//   small FakeDoodle that mirrors doodle2/doodle.js state + callbacks
+//   small FakeDoodle that mirrors doodle/doodle.js state + callbacks
 //   (shapes, _shapeById Map, bounds, tempShape/hoverShape/anchors, conf.on*).
 // Part B (needs Vite at http://127.0.0.1:5180 + playwright-core): pixel tests of
 //   EditOverlay (DPR2 canvas, DPR-aware transform, temp/hover/anchor/arrow/
 //   polygon/cloud-ring styles), then REAL Playwright mouse drags on the real
-//   Doodle 2.0 instance (rect select → drag → persist → anchor drag → point
+//   Doodle instance (rect select → drag → persist → anchor drag → point
 //   select → drag → persist → drag again) to prove edits are committed.
 //
 // Browser parts are skipped (with a clear message) if Vite/Playwright is not
@@ -616,12 +616,12 @@ const GPU_ARGS = [
 ]
 
 const EDIT_PAGE = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>doodle2 edit smoke</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>doodle edit smoke</title>
 <style>html,body{margin:0;padding:0;overflow:hidden;background:#111}#viewer{width:1280px;height:800px;position:relative}</style>
 </head><body><div id="viewer"></div>
 <script type="module">
 import osd from "/doodle/@id/openseadragon"
-import { createDoodle } from "/doodle/doodle2/main.js"
+import { createDoodle } from "/doodle/doodle/main.js"
 window.__ready = false
 window.__error = null
 window.__events = []
@@ -670,7 +670,7 @@ async function overlayBrowserChecks(chromium) {
       const out = []
       const check = (name, cond, info) => out.push({ name, ok: !!cond, info: info === undefined ? "" : String(info) })
       try {
-        const mod = await import("/doodle/doodle2/overlay.js")
+        const mod = await import("/doodle/doodle/overlay.js")
         const { EditOverlay, generateArrowPath } = mod
         const canvas = document.createElement("canvas")
         document.body.appendChild(canvas)
@@ -812,7 +812,7 @@ async function realMouseIntegration(chromium) {
     await page.goto(`${VITE}/doodle/__doodle_edit_smoke__.html`, { waitUntil: "load", timeout: 60000 })
     await page.waitForFunction(() => window.__ready === true || window.__error, null, { timeout: 90000 })
     const bootErr = await page.evaluate(() => window.__error)
-    assert.equal(bootErr, null, "doodle2 boot error: " + bootErr)
+    assert.equal(bootErr, null, "doodle boot error: " + bootErr)
 
     // Add one isolated rect + one isolated point (world = image px).
     const init = await page.evaluate(() => {

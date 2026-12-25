@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Doodle 2.0 · point cloud smoke harness</title>
+  <title>Doodle · point cloud smoke harness</title>
   <link rel="icon" href="data:," />
   <style>
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #05080f; }
@@ -18,7 +18,7 @@
 </head>
 <body>
   <canvas id="gl"></canvas>
-  <div id="hud">doodle2 point-bench · waiting for driver…</div>
+  <div id="hud">doodle point-bench · waiting for driver…</div>
   <script type="module">
     import {
       buildPointCloud, getPointCloudCategories, filterPointCloud, queryPointCloud, rgbaToHex,
@@ -43,7 +43,7 @@
       }
     }
 
-    // 8-colour demo palette as 0xRRGGBB (same colours as the Doodle 2.0 demo data).
+    // 8-colour demo palette as 0xRRGGBB (same colours as the Doodle demo data).
     const PAL = [0xff5d6c, 0xffb454, 0xffe66d, 0x9be564, 0x45e0b0, 0x45c8ff, 0x8a9bff, 0xd18bff]
     const WORLD = 4096
 

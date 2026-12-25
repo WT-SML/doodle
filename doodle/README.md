@@ -1,4 +1,4 @@
-# Doodle 2.0 — 实现说明（维护者向）
+# Doodle — 实现说明（维护者向）
 
 用户向的快速开始、完整 API 与性能表见根目录 [`README.md`](../README.md)；验收结果见 [`research/v2-acceptance/REPORT.md`](../research/v2-acceptance/REPORT.md) 与 [`ROUND2-REPORT.md`](../research/v2-acceptance/ROUND2-REPORT.md)。本文件记录模块边界、算法和实现约束，便于后续维护和迭代。
 
@@ -13,11 +13,11 @@
 | `point-cloud-worker-client.js` | `PointCloudWorkerClient`：chunked build 进度 0→1、filter、clear/dispose/abort、默认 `new Worker(new URL('./point-cloud-worker.js', import.meta.url),{type:'module'})`、可注入 `workerFactory`、无 Worker/失败时主线程回退 | `point-cloud.js` |
 | `point-renderer.js` | `PointCloudRenderer`：WebGL2 instanced SDF 圆点 + chunk culling + auto/exact 选层 + 迟滞 + hover/selection 环 + context loss 恢复 | `camera.js` |
 | `shape-renderer.js` | `ShapeRenderer`：committed 可编辑形状 WebGL2 层；24B primitives（1 instanced draw）；30B path edge+join 实例层（恒 1 draw）；**默认 miter/butt** + bevel/round；一般仿射 SDF；GPU 视口 culling；hidden/增量；context loss 恢复 | `color.js`, `shape-utils.js` |
-| `shape-utils.js` | v1 shape → primitive 实例 / path edge+join 实例数组；仿射 inverse、stroke style 归一化、camera/view bounds/bbox 等纯函数 | `color.js` |
-| `overlay.js` | `EditOverlay`：DPR Canvas2D；temp/hover/anchors/cloud ring；复刻 v1 样式；arrow 路径 | `geometric`, `color.js` |
-| `mouse-handler.js` | 10 种工具的编辑状态机；从 v1 复制并适配（numeric id、`_shapeById`、实例级 `_editState`、长按释放提交修复） | `geometry.js`, `lodash` |
+| `shape-utils.js` | shape → primitive 实例 / path edge+join 实例数组；仿射 inverse、stroke style 归一化、camera/view bounds/bbox 等纯函数 | `color.js` |
+| `overlay.js` | `EditOverlay`：DPR Canvas2D；temp / hover / anchors / cloud ring；arrow 路径 | `geometric`, `color.js` |
+| `mouse-handler.js` | 10 种工具的编辑状态机（numeric id、`_shapeById`、实例级 `_editState`、长按释放提交） | `geometry.js`, `lodash` |
 | `geometry.js` | 命中检测、锚点生成、hoverShape/hoverAnchor；用 `_shapeById` 替代 O(N) 扫描 | `bounds.js`, `geometric` |
-| `bounds.js` | 各 shape 的 AABB（与 v1 相同） | `geometric` |
+| `bounds.js` | 各 shape 的 AABB | `geometric` |
 | `doodle.js` | Facade：三层 canvas、OSD 事件、按需渲染、公开 API、只读云同步/异步 API、Worker/filter/query、hover/click 回调、自适应 shape DPR、统计 | 以上全部 + `rbush`, `lodash` |
 | `create-doodle.js` / `main.js` | 工厂与导出 | `doodle.js` |
 
@@ -34,7 +34,7 @@
 5. `scale = hypot(m00,m10)`（CSS px / 图像 px）；`rotation=getRotation(true)`；`flipped`。
 6. WebGL 用列主序 `cameraToMat3`；overlay 用 `ctx.setTransform(dpr*m00, dpr*m10, dpr*m01, dpr*m11, dpr*tx, dpr*ty)`；鼠标用 `cssToWorld` 的 2×2 逆。点云 pick 同样走 `cssToWorld`。
 
-**注意**：鼠标事件坐标是真实 CSS 屏幕坐标；不要再像 v1 那样手动翻 x。v1 手动翻 x 是因为它随后把坐标交给 `viewport.pointFromPixel`（该函数不处理 flip）；2.0 相机已包含 flip，直接逆仿射即可。旋转 + flip 的可编辑点 hover/click 与点云 pick 均已通过验收。
+**注意**：鼠标事件坐标是真实 CSS 屏幕坐标；相机已包含 flip，直接逆仿射即可。旋转 + flip 的可编辑点 hover/click 与点云 pick 均已通过验收。
 
 OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置；测试脚本里要先把中心回正，应使用 `zoomTo(z, null, true)` 再 `panTo(center, true)`（见 `research/v2-acceptance/page.js` 的 `setZoom`）。
 
@@ -93,34 +93,34 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 - **GPU 视口 culling**：primitive 逐实例 VS collapse（CPU 保守 `visiblePrimitiveInstances`）；path 逐实例 VS collapse（shape 级 `visiblePathInstances` 保守）；高 zoom 2186→1 draw。`clear()` 释放容量。
 - **统计**：`shapeCount / primitiveShapes / pathShapes / hiddenCount / hiddenPrimitiveCount / primitiveInstances / primitiveInstancesTotal / visiblePrimitiveInstances / culledPrimitiveInstances / pathInstances / visiblePathInstances / visiblePathShapes / culledPathInstances / hiddenPathInstances / pathInstancesTotal / pathEdgeInstancesTotal / pathJoinInstancesTotal / pathVertices / drawCalls / pathShapesDrawn / gpuBytes / bufferUploads / bytesUploaded / lastRenderMs / pathRebuilds / lastPathRebuildMs / strokeWidth / pointRadius / join / cap / miterLimit / dpr / contextLost`。
 - **100k DPR2 实测**：full-DPR2 static 19–20 / pan 20–21 / zoom 37–39fps（未到 60；home 全可见 culling 不省）；shape-bench `shapeDpr=1` 四项 59.999fps；真实 Doodle+OSD `shapeDpr=1`：pan 60fps、zoom mixed 58.02fps / rects 57.09fps（1–3×33ms 帧，**rects 边际未过 58**）；settle→full DPR2 23–28ms（bench；真实 OSD 初始 add ~0.3–0.6s，含 100ms 稳定窗口，取决于事件）；100k mixed/矩形 GPU 3.0–7MB（含 paths 时 ~7MB）、primitive 层 1 draw / 混合 2 draws；DPR1 100k mixed pan 60fps、zoom 55–60fps；1k×100pt pathInstances 198,176（100k edges + 98,176 joins），DPR1/DPR2 shapeDpr1 60fps，GPU 7.5MB。**全 DPR2 100k 未做 depth prepass，仍靠自适应交互 DPR。**
-- **边界**：z-order 固定 path 先、primitive 后，不保留 v1 插入顺序；不实现 fill/text；circle/ellipse 仿射为边界近似；半透明 path 重叠双混合；context loss 恢复已实现但未专门压力测试（point 已测）。
+- **边界**：z-order 固定 path 先、primitive 后；不实现 fill/text；circle/ellipse 仿射为边界近似；半透明 path 重叠双混合；context loss 恢复已实现但未专门压力测试（point 已测）。
 
 ## 5. 编辑层
 
-### 5.1 v1 适配
+### 5.1 编辑层实现
 
-- `mouse-handler.js` / `geometry.js` / `bounds.js` 由 v1 复制：
+- `mouse-handler.js` / `geometry.js` / `bounds.js` 的编辑状态机：
   - `uuidv4()` → `doodle._newId()`（9 处）；新 shape 自动 numeric id。
   - `shapes.find` → `getCommittedShape`（只查已提交形状）/ `resolveShape`（tempShape 优先 → `_shapeById` Map → shapes.find fallback）；去掉 `[...shapes]` 复制和线性 find。
   - 模块级拖拽 scratch → 每实例 `doodle._editState`（`tempShape/tempAnchor/tempCurMousePoint/lastMouseDownTimestamp`），多实例隔离。
   - `generatePoints?.()` 保留为 no-op（Doodle 有 `generatePoints()`）。
-  - **长按释放提交修复**：v1 `handleMouseUp` 的 `else` 分支为空，拖动只更新 tempShape 不落盘。2.0 中当 `tempShape.id != null`、`getCommittedShape` 与 temp JSON 不同时：`correctionTempShapeBounds(tempShape)` → `conf.onUpdate(cloneTempShape)` → 保留 temp/选中、`generateAnchors`、清 scratch。整形状/锚点/点拖动都走此路径。
-  - `setPan`/`readonly`/`isPolygonToolToStartPointTooClose`/`pointInShape` 等 v1 语义保留；geometry 对 `doodle.readonly` 返回 `null`（v1 为 undefined，facade 统一 `|| null`）。
+  - **长按释放提交**：当 `tempShape.id != null`、`getCommittedShape` 与 temp JSON 不同时：`correctionTempShapeBounds(tempShape)` → `conf.onUpdate(cloneTempShape)` → 保留 temp/选中、`generateAnchors`、清 scratch。整形状/锚点/点拖动都走此路径。
+  - `setPan` / `readonly` / `isPolygonToolToStartPointTooClose` / `pointInShape` 等语义保留；geometry 对 `doodle.readonly` 返回 `null`，facade 统一 `|| null`。
   - `mouse-handler` 的 `readonly` shape 行为（`geometry` 中 `ret.readonly` 过滤）保留。
-- `bounds.js` 与 v1 完全相同；`correctionTempShapeBounds` 在拖动中把 RBush 中该 id 的 bounds 更新为 temp 的 AABB；取消时恢复原 shape。
+- `bounds.js` 提供 AABB 计算；`correctionTempShapeBounds` 在拖动中把 RBush 中该 id 的 bounds 更新为 temp 的 AABB；取消时恢复原 shape。
 
 ### 5.2 `EditOverlay`（Canvas2D）
 
 - 构造：`new EditOverlay(canvasEl, {strokeWidth, pointRadius, anchorRadius, defaultColor, brushColor})`；`resize(cssW,cssH,dpr)`（backing=round(css*dpr)）；`render({camera,tempShape,hoverShape,anchors,hoverAnchor,strokeWidth,pointRadius,anchorRadius,strokeJoin,strokeCap,miterLimit,defaultColor,brushColor,cloudHover,cloudPoints,cssW,cssH})`；`clear/destroy`。Doodle 把 `setStrokeStyle` 的 join/cap/miterLimit 同步传入 overlay（默认 miter/butt/10），temp/hover 预览与 committed 层一致。
-- 样式（与 v1 对齐，edit-smoke DPR2 像素验证）：
+- 样式（edit-smoke DPR2 像素验证）：
   - 新画 temp：2 CSS 描边、无 fill（point 除外）；编辑已有 temp：fill α0.2；hover large=(sw+1)；temp+hover 同 id：large+fill .2；hover 非点无 fill；point：temp 白填充 + (sw+2) 彩边、半径 pr（hover 时 pr+1）；hover point 填色；锚点白核 r=5 + (sw+2) 彩边。
-  - 新 polygon 不闭合；已提交 polygon/closed_path 闭合（`!!shape.id` 与 v1 一致）；arrow 用 v1 `generateArrowPath`（apex=end，轴向 8.66，半宽 5）；Canvas2D join miter / cap butt / miterLimit 10。
-  - 先 stroke 后 fill（对齐 v1 Pixi instruction 顺序）。
+  - 新 polygon 不闭合；已提交 polygon / closed_path 闭合（`!!shape.id`）；arrow 用 `generateArrowPath`（apex=end，轴向 8.66，半宽 5）；Canvas2D join miter / cap butt / miterLimit 10。
+  - 先 stroke 后 fill。
   - cloudHover：世界坐标 x,y（由 `pickPoint` 返回）→ 屏幕白环 r=7 CSS + 暗 halo r≈9；不遮住中心点。cloudPoints/`space:'css'` 可选。
 - 不画 committed 形状：WebGL 层负责；hover 时原 committed 仍在下面，overlay 加粗描边覆盖；选中 temp 时 Doodle `_syncHidden` 让 WebGL 隐藏同 id 原实例（primitive flag / path range skip）。`addShape`/`updateShape` 后重新应用 hidden，防止新实例显示重影。
 - 空 overlay 快路径：当没有 temp/hover/anchors/cloud ring 且上次也为空时，`render()` 直接返回，不再每帧 `clearRect` 整张 DPR2 2560×1600 Canvas2D（100k 交互预算优化）；内容消失时清一次并重置 `_hadOverlay`。
-- **有意不复刻**：v1 新画 polygon 进行中因 `_activePath` 累积被无意白填充的 quirk；2.0 是开放折线无填充 + 起点锚点。
-- 差异：Canvas2D 斜线/曲线 AA 未与 Pixi 逐像素比较；默认 join/cap 为 miter/butt 与 committed 层一致；切 `round/bevel` 时 overlay 也传同值。新画 polygon 仍按 v1 不填充。
+- 新画 polygon 进行中为开放折线无填充 + 起点锚点。
+- Canvas2D 斜线 / 曲线 AA 不保证逐像素一致；默认 join / cap 为 miter / butt，与 committed 层一致；切 `round/bevel` 时 overlay 也传同值。新画 polygon 不填充。
 
 ## 6. Facade 渲染时序（`doodle.js`）
 
@@ -132,25 +132,25 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 - 只读云 hover：`moveHandler` 在几何 hover 之后调 `_updateCloudHover`：仅当 `mode===move`、非拖动、无 `hoverShape`/`tempShape` 且有 dataset 时 `pickPointCloud`；变化才回调 `onPointHover`；`mouseleave`/`release` force 更新。`pressHandler` 记录 `_cloudPress`（无 hoverShape 时 pick）；`releaseHandler` 若位移 ≤5 CSS 且 index 一致触发 `onPointClick`。只读云不会设置 `hoverShape`/`tempShape`，不进入编辑状态机。
 - 鼠标坐标：`event.position`（OSD canvas-drag/press/release）或 `offsetX/offsetY`（原生 mousemove）；`cssToWorld` → `mouse.dx/dy`。`event.position` 与 `viewer.canvas` 同坐标系；overlay 层 pointer-events none。
 - `addShapes` 克隆（`_.cloneDeep`），自动补 id/color；同 id 冲突会重新分配并 warning-free；`updateShapes` 原地替换并更新 bounds、renderer、anchors；`removeShapes` 使用 Set + 过滤 + renderer 批量移除。
-- `newId`：递增整数从 1；`_noteId` 跟踪用户传入的 numeric id，避免生成冲突；string id 不参与计数。`_newId` 返回 truthy（`_nextShapeId=1`），满足 v1 `!!shape.id` 新旧判断。
+- `newId`：递增整数从 1；`_noteId` 跟踪用户传入的 numeric id，避免生成冲突；string id 不参与计数。`_newId` 返回 truthy（`_nextShapeId=1`），满足 `!!shape.id` 的新旧判断。
 - `clear()` 仅 shapes；`clearShapes()` 同义；`clearAll()` = shapes + cloud；`clearPointCloud()` 只清云。
-- 键盘：`window keydown` 监听 Delete/Delete code；忽略 INPUT/TEXTAREA/SELECT/contentEditable；有 `tempShape.id` 时回调 `conf.onRemove(clone)`（与 v1 `onKeyStroke(['Delete'])` 等价）；`destroy` 移除。
+- 键盘：`window keydown` 监听 Delete/Delete code；忽略 INPUT/TEXTAREA/SELECT/contentEditable；有 `tempShape.id` 时回调 `conf.onRemove(clone)`（Delete 键）；`destroy` 移除。
 - **自适应 shape DPR**：`_adaptiveShapeEnabled()` 在 `dpr>1` 且 `shapes.length + lastRender.shapes.pathInstancesTotal/4 ≥ adaptiveShapeDprMinShapes` 时 true。`_onViewport` / 数据变更 → `_shapeDprMode='interaction'`，`_setShapeDpr(adaptiveShapeDprValue)`（仅 shape canvas backing/resize，point/overlay 仍全 DPR）；`_scheduleShapeSettle()` 经 `shapeSettleMs` 后恢复 full DPR 并 `renderNow('shape-settle')`。`_onViewport` 维护 `_lastViewportCamKey`：只有相机真的变化（或当前已 interaction）才重置 settle timer；OSD 相同相机的 tile/update-viewport 不会把已 settle 的 full DPR2 翻回 DPR1，也不会把 settle 拖长（修复前 zoom 后 1.26–1.35s；修复后 pan ~0.15–0.19s / zoom ~0.43–0.57s，QA 仍观察到 zoom 后 8–10 次同相机/视口重绘）。真实 OSD 初始 add 因事件/稳定窗口约 0.3–0.6s；以 `shapeDprMode==='full'` 为准。`setAdaptiveShapeDpr(bool)` 可开关；stats 暴露 `shapeDpr/shapeDprMode/adaptiveShapeDpr`。
-- **点云 facade**：`setPointCloudAsync`（Worker/client + token + 进度 + stale 忽略 + 回退）、`setPointCloud`（同步旧 API + 进度）、`setPointCloudFilter`（bin index/hex → 子集；worker/main；缓存 LRU；base 恢复）、`getPointCloudCategories`、`queryPointCloud`（可见/筛选 dataset 或 base；where/worldRect）、`getVisibleWorldRect`、`pickPointCloud`（active dataset）、`getPointCloudFilter`、`clearPointCloud`（token/worker clear/cache reset）、`loadPointCloudAsync`。`_pointCloudInfo` 含 count/total/baseCount/buildMs/uploadMs/worker/filter；`_pointProgressReporter` 合并 conf + per-call 回调并带 `kind`。
-- **rollup worker**：`rollup.v2.config.js` 两个 entry：主 bundle + `point-cloud-worker.js`（`doodle2-dist/point-cloud-worker.js`，必须随主 bundle 同目录发布）；Vite demo build 自动处理 `new URL('./point-cloud-worker.js', import.meta.url)` worker 资源。
+- **点云 facade**：`setPointCloudAsync`（Worker/client + token + 进度 + stale 忽略 + 回退）、`setPointCloud`（同步 API + 进度）、`setPointCloudFilter`（bin index/hex → 子集；worker/main；缓存 LRU；base 恢复）、`getPointCloudCategories`、`queryPointCloud`（可见/筛选 dataset 或 base；where/worldRect）、`getVisibleWorldRect`、`pickPointCloud`（active dataset）、`getPointCloudFilter`、`clearPointCloud`（token/worker clear/cache reset）、`loadPointCloudAsync`。`_pointCloudInfo` 含 count/total/baseCount/buildMs/uploadMs/worker/filter；`_pointProgressReporter` 合并 conf + per-call 回调并带 `kind`。
+- **rollup worker**：`rollup.config.js` 两个 entry：主 bundle + `point-cloud-worker.js`（`doodle-dist/point-cloud-worker.js`，必须随主 bundle 同目录发布）；Vite demo build 自动处理 `new URL('./point-cloud-worker.js', import.meta.url)` worker 资源。
 
 ## 7. 测试脚本
 
 | 命令 | 覆盖 |
 | --- | --- |
-| `node doodle2/tests/point-cloud.test.mjs` | 纯 Node 数据层 **13 项**（含 cats/filter/sourceIndex/query/where/histogram） |
-| `node doodle2/tests/point-smoke.mjs` | 独立 point-bench：DPR1/2 auto/exact/pick/rot+flip/context loss/通用输入 + **worker/filter/query 进度、主线程 gap、abort/clear/dispose**；约 35s；带 bench 锁 |
-| `node doodle2/tests/shape-smoke.mjs` | shape-bench：**193 项**像素/仿射/join-cap 正确性 × DPR1/2 + DPR2 full/shapeDpr1/settle 性能；约 60–90s；带 bench 锁 |
-| `node doodle2/tests/edit-smoke.mjs` | FakeDoodle 15 项 + overlay DPR2 像素 41 项 + 真实鼠标 rect/point 编辑（用 Doodle2 + demo.dzi）；需 Vite 5180 |
+| `node doodle/tests/point-cloud.test.mjs` | 纯 Node 数据层 **13 项**（含 cats/filter/sourceIndex/query/where/histogram） |
+| `node doodle/tests/point-smoke.mjs` | 独立 point-bench：DPR1/2 auto/exact/pick/rot+flip/context loss/通用输入 + **worker/filter/query 进度、主线程 gap、abort/clear/dispose**；约 35s；带 bench 锁 |
+| `node doodle/tests/shape-smoke.mjs` | shape-bench：**193 项**像素/仿射/join-cap 正确性 × DPR1/2 + DPR2 full/shapeDpr1/settle 性能；约 60–90s；带 bench 锁 |
+| `node doodle/tests/edit-smoke.mjs` | FakeDoodle 15 项 + overlay DPR2 像素 41 项 + 真实鼠标 rect/point 编辑（用 Doodle2 + demo.dzi）；需 Vite 5180 |
 | `node research/v2-acceptance/run.mjs` | 真实 Doodle2 + OSD 端到端验收（30 项 + 截图 + JSON）；约 3–4 分钟；需 Vite 5180 |
 | `node research/v2-acceptance/round2.mjs` | round2 独立验收（Worker/筛选/查询/miter+仿射/100k DPR2/回归）；结果见 `ROUND2-REPORT.md`、`round2-results/`、`shots-round2/` |
 
-**Vite 注意**：研究配置 `research/vite.research.config.mjs` 忽略 `research/**` watcher（避免研究临时目录 EBUSY）；修改 `research/v2-acceptance/page.js` 后需**重启 Vite** 才会生效；`doodle2/`、`src/` 的修改走 HMR（但跑长时间基准时别同时改文件，模块热更新会整页 reload 打断测量）。基准脚本本身用 `research/tools/bench-lock.mjs` 之类串行锁；不要在 GPU 上并发跑多个 bench。
+**Vite 注意**：研究配置 `research/vite.research.config.mjs` 忽略 `research/**` watcher（避免研究临时目录 EBUSY）；修改 `research/v2-acceptance/page.js` 后需**重启 Vite** 才会生效；`doodle/`、`src/` 的修改走 HMR（但跑长时间基准时别同时改文件，模块热更新会整页 reload 打断测量）。基准脚本本身用 `research/tools/bench-lock.mjs` 之类串行锁；不要在 GPU 上并发跑多个 bench。
 
 ## 8. 后续可做（本轮已完成前 4 项，发包未做）
 
@@ -158,12 +158,12 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 - ✅ 点云 Data Worker / 分块流式加载（`setPointCloudAsync` + 进度 + 回退）；1M build 移出主线程，rAF max 16.8ms。
 - ✅ 点云按调色板类别筛选/显示 + 属性查询（`setPointCloudFilter` / `getPointCloudCategories` / `queryPointCloud` / `getVisibleWorldRect`）。
-- ✅ path/polygon/closed_path 默认 miter/butt（对齐 v1）+ bevel/round 选项；line/arrow butt/round cap；一般仿射 SDF（rect/circle/ellipse/shear）与 193×2 正确性验证。
+- ✅ path/polygon/closed_path 默认 miter/butt + bevel/round 选项；line/arrow butt/round cap；一般仿射 SDF（rect/circle/ellipse/shear）与 193×2 正确性验证。
 - ✅ 可编辑层 100k DPR2：GPU 视口 culling、path 单 draw、24B/30B 实例压缩 + 交互期自适应 shape DPR（DPR2 100k 交互 60fps，停手恢复全 DPR2 静帧）。全 DPR2 100k 仍约 20fps（未做 depth prepass），是明确的限制。
 
 仍未做 / 后续：
 
-- **正式 npm 2.0 包发布流程**（用户说先不急；当前 `doodle2-dist` 含 `doodle2.js/min` + `point-cloud-worker.js` 已可构建，但未发布；根包仍 private v1 工作区）。
+- **npm 发布**：当前 `doodle-dist` 含 `doodle.js/min` + `point-cloud-worker.js` 已可构建，但尚未发布；根包仍为 private 工作区。
 - 全 DPR2 100k depth prepass / early-z 或 raster cache（当前 full-DPR2 100k ~20fps，自适应 DPR 是产品路径）。
 - Worker 输入生成也移入 Worker / 流式数据源（当前调用方生成 positions/colors 仍占主线程 ~70–87ms）；筛选改成增量 GPU mask（当前子集重建 ~100–160ms）。
 - 点云按任意数值属性列过滤（当前 `where` 回调可查询任意可推导属性，但未存储独立 attribute 列）；LOD 层按属性筛选仍需重建子集。

@@ -1,6 +1,4 @@
-import { Doodle } from "./doodle"
+import { Doodle } from "./doodle.js"
 
-// 创建涂鸦实例
-export const createDoodle = (conf) => {
-  return new Doodle(conf)
-}
+// Doodle factory. Keeps the v1 call style: createDoodle({ viewer, ...callbacks }).
+export const createDoodle = (conf) => new Doodle(conf)

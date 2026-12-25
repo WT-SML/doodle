@@ -1,16 +1,16 @@
-// Doodle 2.0 — ShapeRenderer correctness + benchmark driver.
+// Doodle — ShapeRenderer correctness + benchmark driver.
 //
-//   node doodle2/tests/shape-smoke.mjs                     # correctness + full bench (DPR1 & DPR2, 2 rounds)
-//   node doodle2/tests/shape-smoke.mjs --correctness-only  # just the pixel/API assertions
-//   node doodle2/tests/shape-smoke.mjs --rounds=1 --dpr=1  # quicker
-//   node doodle2/tests/shape-smoke.mjs --no-lock           # skip the shared research bench lock (not recommended)
+//   node doodle/tests/shape-smoke.mjs                     # correctness + full bench (DPR1 & DPR2, 2 rounds)
+//   node doodle/tests/shape-smoke.mjs --correctness-only  # just the pixel/API assertions
+//   node doodle/tests/shape-smoke.mjs --rounds=1 --dpr=1  # quicker
+//   node doodle/tests/shape-smoke.mjs --no-lock           # skip the shared research bench lock (not recommended)
 //
 // Requirements:
 //   * Vite dev server at http://127.0.0.1:5180/doodle/ (research/vite.research.config.mjs)
 //   * research/node_modules/playwright-core (already installed for research)
 //   * Chrome at C:\Program Files\Google\Chrome\Application\chrome.exe
 //
-// It drives doodle2/tests/shape-bench.html (window.__shape):
+// It drives doodle/tests/shape-bench.html (window.__shape):
 //   - correctness (193 assertions per DPR): 9 shape types, hidden primitives/
 //     paths, update/add/remove/clear, 2px/4px stroke integrals, point radius,
 //     rotation/flip, general affine (anisotropic / shear / flip / rotation+
@@ -22,7 +22,7 @@
 //     1k x 100-pt polygons, then a full-DPR2 settle frame.  static / pan /
 //     zoom / rotate rAF phases.
 //
-// Output: summary on stdout + JSON (default %TEMP%/doodle2-shape-results.json).
+// Output: summary on stdout + JSON (default %TEMP%/doodle-shape-results.json).
 
 import { chromium } from "../../research/node_modules/playwright-core/index.mjs"
 import { withBenchLock } from "../../research/tools/bench-lock.mjs"
@@ -32,7 +32,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const PAGE_URL = "http://127.0.0.1:5180/doodle/doodle2/tests/shape-bench.html?bench=1"
+const PAGE_URL = "http://127.0.0.1:5180/doodle/doodle/tests/shape-bench.html?bench=1"
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
 const ARGS = [
   "--enable-gpu",
@@ -61,7 +61,7 @@ const CORRECTNESS_ONLY = flag("--correctness-only")
 const NO_BENCH = CORRECTNESS_ONLY || flag("--no-bench")
 const NO_CORRECTNESS = flag("--no-correctness")
 const NO_LOCK = flag("--no-lock")
-const OUT = opt("out", path.join(os.tmpdir(), "doodle2-shape-results.json"))
+const OUT = opt("out", path.join(os.tmpdir(), "doodle-shape-results.json"))
 const SHOT_DIR = opt("shot-dir", os.tmpdir())
 
 function round3(x) { return Math.round(x * 1000) / 1000 }
@@ -113,7 +113,7 @@ async function visualShot(page, dpr) {
     S.renderer.addShapes(S.makePolygons(10, 48, 11))
     S.renderer.render()
   })
-  const file = path.join(SHOT_DIR, `doodle2-shape-visual-dpr${dpr}.png`)
+  const file = path.join(SHOT_DIR, `doodle-shape-visual-dpr${dpr}.png`)
   await page.screenshot({ path: file })
   await page.evaluate(() => window.__shape.reset())
   return file
@@ -236,7 +236,7 @@ async function main() {
     }
   }
   if (NO_LOCK) await work()
-  else await withBenchLock(work, { name: "doodle2-shape-smoke" })
+  else await withBenchLock(work, { name: "doodle-shape-smoke" })
 
   // ---- aggregate (median / range across rounds) ----
   const summary = {}
