@@ -1,11 +1,14 @@
 {
   "name": "@wtsml/doodle",
   "version": "2.0.0",
-  "description": "基于 OpenSeadragon 的 DeepZoom 标注插件：WebGL2 渲染、可编辑标注与点云。",
+  "description": "Doodle：基于 OpenSeadragon 的 WebGL2 DeepZoom 标注与点云插件，支持可编辑标注、点云 LOD、类别筛选与属性查询。A WebGL2 DeepZoom annotation & point-cloud plugin for OpenSeadragon.",
   "type": "module",
   "main": "doodle.js",
   "module": "doodle.js",
   "browser": "doodle.js",
+  "sideEffects": [
+    "./point-cloud-worker.js"
+  ],
   "unpkg": "doodle.min.js",
   "jsdelivr": "doodle.min.js",
   "exports": {
@@ -29,13 +32,18 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "keywords": [
+    "doodle",
     "deepzoom",
+    "deep-zoom",
     "openseadragon",
     "annotation",
-    "labeling",
     "image-annotation",
+    "labeling",
+    "point-cloud",
+    "pointcloud",
     "webgl2",
-    "point-cloud"
+    "webgl",
+    "canvas"
   ],
   "author": {
     "name": "红叶",
@@ -50,6 +58,9 @@
     "url": "https://github.com/WT-SML/doodle/issues"
   },
   "homepage": "https://wt-sml.github.io/doodle/docs/",
+  "peerDependencies": {
+    "openseadragon": "^5.0.0"
+  },
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org"

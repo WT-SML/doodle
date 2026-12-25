@@ -7,7 +7,7 @@ A new three-layer WebGL2 renderer, point clouds and a redesigned floating interf
 ## Install
 
 ```bash
-npm install @wtsml/doodle
+npm install @wtsml/doodle openseadragon
 ```
 
 ## Rendering & performance

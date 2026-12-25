@@ -11,7 +11,7 @@ Doodle is a DeepZoom annotation plugin built on OpenSeadragon. It uses a three-l
 Install from npm:
 
 ```bash
-npm install @wtsml/doodle
+npm install @wtsml/doodle openseadragon
 ```
 
 ## Contents
@@ -28,7 +28,7 @@ npm install @wtsml/doodle
 
 ## Quick start
 
-Install from npm: npm install @wtsml/doodle. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).
+Install from npm: npm install @wtsml/doodle openseadragon. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).
 
 ### 1. Run the demo or build the library
 
@@ -44,7 +44,7 @@ pnpm build-lib           # library -> doodle-dist/
 Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports:
 
 ```js
-npm install @wtsml/doodle
+npm install @wtsml/doodle openseadragon
 
 import { createDoodle } from "@wtsml/doodle"
 // or local source / build output
@@ -331,7 +331,7 @@ These constraints affect integration choices and performance expectations; pick 
 - **Annotation layer**: Committed shapes are stroke-only (no fill / text); exporting or JSON-serializing huge lists is slow; path / polygon edits rebuild the path buffer; hover at 10k+ shapes relies on RBush + Map.
 - **Worker and bundling**: The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main bundle. Without module workers it falls back to the blocking main thread.
 - **Browser-only**: Doodle depends on the DOM, Canvas and WebGL2; it does not run in Node.js or SSR. Import it on the browser side.
-- **Package contents**: The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices. Demo, docs source and tests are not included.
+- **Package contents**: The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included.
 
 ## FAQ
 

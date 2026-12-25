@@ -11,7 +11,7 @@ Doodle 是基于 OpenSeadragon 的 DeepZoom 标注插件。它采用三层 WebGL
 从 npm 安装：
 
 ```bash
-npm install @wtsml/doodle
+npm install @wtsml/doodle openseadragon
 ```
 
 ## 目录
@@ -28,7 +28,7 @@ npm install @wtsml/doodle
 
 ## 快速开始
 
-从 npm 安装：npm install @wtsml/doodle。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。
+从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。
 
 ### 1. 运行 Demo 或构建库
 
@@ -44,7 +44,7 @@ pnpm build-lib           # 库 -> doodle-dist/
 从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle）：
 
 ```js
-npm install @wtsml/doodle
+npm install @wtsml/doodle openseadragon
 
 import { createDoodle } from "@wtsml/doodle"
 // 或本地源码 / 构建产物
@@ -331,7 +331,7 @@ pnpm test
 - **标注层**：committed 形状只描边，不实现 fill / text；大列表导出 / JSON 序列化较慢；path / polygon 增删改会重建 path 缓冲；10k+ 形状的 hover 依赖 RBush + Map。
 - **Worker 与打包**：Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与主 bundle 放在同目录。无 module Worker 时回退主线程（会阻塞）。
 - **仅浏览器**：Doodle 依赖 DOM、Canvas 与 WebGL2，不支持在 Node.js 中直接运行或 SSR；请在浏览器端引入。
-- **包内容**：npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；Demo、文档源码与测试不在包内。
+- **包内容**：npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。
 
 ## 常见问题
 

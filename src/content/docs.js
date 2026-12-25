@@ -6,7 +6,7 @@ export const docsContent = {
 
     quickstart: {
       title: "快速开始",
-      lead: "从 npm 安装：npm install @wtsml/doodle。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。",
+      lead: "从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。",
       steps: [
         {
           title: "运行 Demo 或构建库",
@@ -15,7 +15,7 @@ export const docsContent = {
         {
           title: "安装并引入 createDoodle",
           text: "从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle）：",
-          code: 'npm install @wtsml/doodle\n\nimport { createDoodle } from "@wtsml/doodle"\n// 或本地源码 / 构建产物\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
+          code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// 或本地源码 / 构建产物\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
           title: "准备 OpenSeadragon Viewer",
@@ -225,7 +225,7 @@ export const docsContent = {
         { title: "标注层", text: "committed 形状只描边，不实现 fill / text；大列表导出 / JSON 序列化较慢；path / polygon 增删改会重建 path 缓冲；10k+ 形状的 hover 依赖 RBush + Map。" },
         { title: "Worker 与打包", text: "Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与主 bundle 放在同目录。无 module Worker 时回退主线程（会阻塞）。" },
         { title: "仅浏览器", text: "Doodle 依赖 DOM、Canvas 与 WebGL2，不支持在 Node.js 中直接运行或 SSR；请在浏览器端引入。" },
-        { title: "包内容", text: "npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；Demo、文档源码与测试不在包内。" },
+        { title: "包内容", text: "npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。" },
       ],
     },
 
@@ -250,7 +250,7 @@ export const docsContent = {
 
     quickstart: {
       title: "Quick start",
-      lead: "Install from npm: npm install @wtsml/doodle. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).",
+      lead: "Install from npm: npm install @wtsml/doodle openseadragon. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).",
       steps: [
         {
           title: "Run the demo or build the library",
@@ -259,7 +259,7 @@ export const docsContent = {
         {
           title: "Install and import createDoodle",
           text: "Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports:",
-          code: 'npm install @wtsml/doodle\n\nimport { createDoodle } from "@wtsml/doodle"\n// or local source / build output\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
+          code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// or local source / build output\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
           title: "Prepare an OpenSeadragon Viewer",
@@ -469,7 +469,7 @@ export const docsContent = {
         { title: "Annotation layer", text: "Committed shapes are stroke-only (no fill / text); exporting or JSON-serializing huge lists is slow; path / polygon edits rebuild the path buffer; hover at 10k+ shapes relies on RBush + Map." },
         { title: "Worker and bundling", text: "The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main bundle. Without module workers it falls back to the blocking main thread." },
         { title: "Browser-only", text: "Doodle depends on the DOM, Canvas and WebGL2; it does not run in Node.js or SSR. Import it on the browser side." },
-        { title: "Package contents", text: "The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices. Demo, docs source and tests are not included." },
+        { title: "Package contents", text: "The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included." },
       ],
     },
 

@@ -7,7 +7,7 @@
 ## 安装
 
 ```bash
-npm install @wtsml/doodle
+npm install @wtsml/doodle openseadragon
 ```
 
 ## 渲染与性能

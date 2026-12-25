@@ -89,7 +89,7 @@ function buildReadme(lang) {
   parts.push("")
   parts.push(L.install + L.installColon)
   parts.push("")
-  parts.push(fence("bash", "npm install @wtsml/doodle"))
+  parts.push(fence("bash", "npm install @wtsml/doodle openseadragon"))
   parts.push("")
   parts.push(`## ${L.toc}`)
   parts.push("")
