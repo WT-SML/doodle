@@ -6,16 +6,16 @@ export const docsContent = {
 
     quickstart: {
       title: "快速开始",
-      lead: "源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。当前尚未发布到 npm。",
+      lead: "从 npm 安装：npm install @wtsml/doodle。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。",
       steps: [
         {
           title: "运行 Demo 或构建库",
           code: "pnpm install\npnpm dev                 # http://localhost:5173/doodle/\npnpm build               # Demo 静态产物 -> docs/\npnpm build-lib           # 库 -> doodle-dist/",
         },
         {
-          title: "引入 createDoodle",
-          text: "在 Vite / 支持 ESM 的打包器中直接引入源码，或使用已构建的库文件：",
-          code: 'import { createDoodle } from "./doodle/main.js"\n// 或\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
+          title: "安装并引入 createDoodle",
+          text: "从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle）：",
+          code: 'npm install @wtsml/doodle\n\nimport { createDoodle } from "@wtsml/doodle"\n// 或本地源码 / 构建产物\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
           title: "准备 OpenSeadragon Viewer",
@@ -156,7 +156,7 @@ export const docsContent = {
       filterCode: "const cats = doodle.getPointCloudCategories()\nawait doodle.setPointCloudFilter({ categories: [cats[0].index, cats[2].index] })\n// 也可以用 hex：{ categories: [\"#ffe66d\", \"#8a9bff\"] }\n// 空数组 [] = 不显示任何点；null / 全选 = 恢复 base",
       queryTitle: "属性查询",
       queryCode: 'const q = doodle.queryPointCloud({\n  categories: [0, 2],                       // 可选：bin 或 hex[]\n  worldRect: doodle.getVisibleWorldRect(),  // 可选：仅当前视野\n  where: (p) => p.rgba[0] >= 200,           // 可选：任意点属性条件\n  visibleOnly: false,                       // true：只查当前筛选后的可见点\n  limit: 5,\n  offset: 0,\n})\n// { count, total, points, categories, tookMs, checked, scanned, limit, offset, filterCategories }',
-      note: "类别子集 LOD 在 Worker 中重新聚合并缓存最近选择；构建产物需把 point-cloud-worker.js 与 doodle.min.js 放在同目录部署。",
+      note: "类别子集 LOD 在 Worker 中重新聚合并缓存最近选择；npm 包已自带 point-cloud-worker.js，自行构建 / 部署时需把它与 doodle.min.js 放在同目录。",
       notesTitle: "行为与注意事项",
       notes: [
         "点云只读：不能单独选中 / 拖动 / 删除点，也不进入 getShapes()、RBush 与 bounds；全量替换用 setPointCloudAsync（或 setPointCloud），传入 null 等同于 clearPointCloud()。",
@@ -223,8 +223,9 @@ export const docsContent = {
         { title: "筛选与内存", text: "类别筛选按调色板 bin 进行，不是任意连续颜色范围；任意属性条件用 queryPointCloud({ where })。筛选子集 dataset 与 base 同时保留并缓存最近 3 个，内存峰值高于单 base。" },
         { title: "LOD 是近似", text: "overview 使用格内质心 + 众数色，密集多色区域可能丢失少数色；需要逐点精确时切 exact，并在 4× 以上查看。" },
         { title: "标注层", text: "committed 形状只描边，不实现 fill / text；大列表导出 / JSON 序列化较慢；path / polygon 增删改会重建 path 缓冲；10k+ 形状的 hover 依赖 RBush + Map。" },
-        { title: "Worker 与打包", text: "Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；doodle-dist 部署需在同目录提供 worker。无 module Worker 时回退主线程（会阻塞）。" },
-        { title: "未发布 npm", text: "当前通过源码或 doodle-dist 引入；尚未发布到 npm。" },
+        { title: "Worker 与打包", text: "Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与主 bundle 放在同目录。无 module Worker 时回退主线程（会阻塞）。" },
+        { title: "仅浏览器", text: "Doodle 依赖 DOM、Canvas 与 WebGL2，不支持在 Node.js 中直接运行或 SSR；请在浏览器端引入。" },
+        { title: "包内容", text: "npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；Demo、文档源码与测试不在包内。" },
       ],
     },
 
@@ -235,7 +236,7 @@ export const docsContent = {
         { q: "为什么绘制后 shape 没有出现在编辑器里？", a: "onAdd / onUpdate / onRemove 只负责通知；在回调里调用 doodle.addShape(shape) / updateShape(shape) / removeShape(shape) 才会真正写入。Demo 即采用这一模式。" },
         { q: "点云和可编辑标注如何选择？", a: "少量可编辑标注使用 addShape / addShapes（含 tag、锚点编辑）；大量点使用 setPointCloudAsync。点云不会进入 getShapes()，两者图层和清空操作相互独立。" },
         { q: "clear() 会把点云也清掉吗？", a: "不会。clear() / clearShapes() 只清可编辑 shapes；清空点云用 clearPointCloud()；需要全部清空时用 clearAll()。" },
-        { q: "构建后 Worker 加载失败怎么办？", a: "请把 doodle-dist/point-cloud-worker.js 与 doodle.min.js 放在同目录部署。Vite / ESM 源码集成会通过 module URL 自动引入。也可用 pointCloudUseWorker:false 强制主线程回退。" },
+        { q: "构建后 Worker 加载失败怎么办？", a: "npm 包已包含同目录的 point-cloud-worker.js，请勿单独拷贝主文件而漏掉 worker。自行构建 / 托管时，把 doodle-dist/point-cloud-worker.js 与 doodle.min.js 放在同目录；Vite / ESM 源码集成会通过 module URL 自动引入。也可用 pointCloudUseWorker:false 强制主线程回退。" },
         { q: "如何导出标注数据？", a: "getShapes() 返回可编辑 shapes 的深拷贝（不含点云）；Demo 的「复制标注信息」即把该结果 JSON.stringify 后写入剪贴板。" },
         { q: "可以同时创建多个 Doodle 实例吗？", a: "可以。编辑状态保存在实例级 _editState，各实例的选取、拖拽与回调互不串扰；每个实例使用独立的 OpenSeadragon Viewer 与 canvas。" },
       ],
@@ -249,16 +250,16 @@ export const docsContent = {
 
     quickstart: {
       title: "Quick start",
-      lead: "The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it). The package is not yet published to npm.",
+      lead: "Install from npm: npm install @wtsml/doodle. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).",
       steps: [
         {
           title: "Run the demo or build the library",
           code: "pnpm install\npnpm dev                 # http://localhost:5173/doodle/\npnpm build               # demo static output -> docs/\npnpm build-lib           # library -> doodle-dist/",
         },
         {
-          title: "Import createDoodle",
-          text: "Import the source directly in Vite / ESM bundlers, or use the built library:",
-          code: 'import { createDoodle } from "./doodle/main.js"\n// or\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
+          title: "Install and import createDoodle",
+          text: "Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports:",
+          code: 'npm install @wtsml/doodle\n\nimport { createDoodle } from "@wtsml/doodle"\n// or local source / build output\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
           title: "Prepare an OpenSeadragon Viewer",
@@ -399,7 +400,7 @@ export const docsContent = {
       filterCode: "const cats = doodle.getPointCloudCategories()\nawait doodle.setPointCloudFilter({ categories: [cats[0].index, cats[2].index] })\n// hex keys also work: { categories: [\"#ffe66d\", \"#8a9bff\"] }\n// [] hides every point; null / all restores the base cloud",
       queryTitle: "Attribute query",
       queryCode: 'const q = doodle.queryPointCloud({\n  categories: [0, 2],                       // optional: bins or hex[]\n  worldRect: doodle.getVisibleWorldRect(),  // optional: visible viewport only\n  where: (p) => p.rgba[0] >= 200,           // optional: arbitrary point predicate\n  visibleOnly: false,                       // true: query the filtered dataset only\n  limit: 5,\n  offset: 0,\n})\n// { count, total, points, categories, tookMs, checked, scanned, limit, offset, filterCategories }',
-      note: "Category-subset LOD is rebuilt in a worker and the latest selections are cached. For built bundles deploy point-cloud-worker.js next to doodle.min.js.",
+      note: "Category-subset LOD is rebuilt in a worker and the latest selections are cached. The npm package includes point-cloud-worker.js; when self-hosting a build, keep it next to doodle.min.js.",
       notesTitle: "Behavior and caveats",
       notes: [
         "Read-only: individual cloud points cannot be selected, dragged or deleted, and never enter getShapes(), RBush or bounds. Replace the whole cloud with setPointCloudAsync (or setPointCloud); passing null is equivalent to clearPointCloud().",
@@ -466,8 +467,9 @@ export const docsContent = {
         { title: "Filtering and memory", text: "Categories are palette bins, not arbitrary continuous ranges — use queryPointCloud({ where }) for arbitrary predicates. Filtered subset datasets stay alongside base, with the latest three cached, so peak memory exceeds a single base." },
         { title: "LOD is approximate", text: "Overview uses a cell centroid and modal color, so rare colors can disappear in dense mixed areas. Switch to exact and inspect at ≥ 4× for per-point precision." },
         { title: "Annotation layer", text: "Committed shapes are stroke-only (no fill / text); exporting or JSON-serializing huge lists is slow; path / polygon edits rebuild the path buffer; hover at 10k+ shapes relies on RBush + Map." },
-        { title: "Worker and bundling", text: "The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. Deploy the worker next to doodle.min.js for doodle-dist. Without module workers it falls back to the blocking main thread." },
-        { title: "Not on npm yet", text: "Use the source or doodle-dist for now; no npm release yet." },
+        { title: "Worker and bundling", text: "The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main bundle. Without module workers it falls back to the blocking main thread." },
+        { title: "Browser-only", text: "Doodle depends on the DOM, Canvas and WebGL2; it does not run in Node.js or SSR. Import it on the browser side." },
+        { title: "Package contents", text: "The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices. Demo, docs source and tests are not included." },
       ],
     },
 
@@ -478,7 +480,7 @@ export const docsContent = {
         { q: "Why doesn't a drawn shape appear in the editor?", a: "onAdd / onUpdate / onRemove only notify. Call doodle.addShape(shape) / updateShape(shape) / removeShape(shape) in those callbacks to write it in — this is exactly what the demo does." },
         { q: "When should I use a shape versus a cloud point?", a: "Use addShape / addShapes for editable annotations (tags, anchor editing). Use setPointCloudAsync for large point sets. Clouds never appear in getShapes() and layers clear independently." },
         { q: "Does clear() remove the cloud?", a: "No. clear() / clearShapes() only clear editable shapes. Use clearPointCloud() for the point cloud, or clearAll() when you really want both gone." },
-        { q: "The worker fails to load after building — what now?", a: "Deploy point-cloud-worker.js from doodle-dist/ next to doodle.min.js. Vite / source integration imports the worker via a module URL automatically. You can also set pointCloudUseWorker:false for a main-thread fallback." },
+        { q: "The worker fails to load after building — what now?", a: "The npm package already includes point-cloud-worker.js next to the entry files — avoid copying the main file without the worker. When self-hosting a build, place doodle-dist/point-cloud-worker.js next to doodle.min.js; Vite / source integration imports the worker via a module URL automatically. You can also set pointCloudUseWorker:false for a main-thread fallback." },
         { q: "How do I export annotations?", a: "getShapes() returns a deep copy of editable shapes, never the cloud. The demo's Copy annotations button JSON.stringify's that result into the clipboard." },
         { q: "Can I create multiple Doodle instances?", a: "Yes. Edit state lives per instance in _editState, so selection, dragging and callbacks stay isolated; each instance uses its own OpenSeadragon Viewer and canvases." },
       ],

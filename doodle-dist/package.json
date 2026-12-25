@@ -1,0 +1,54 @@
+{
+  "name": "@wtsml/doodle",
+  "version": "2.0.0",
+  "description": "基于 OpenSeadragon 的 DeepZoom 标注插件：WebGL2 渲染、可编辑标注与点云。",
+  "type": "module",
+  "main": "doodle.js",
+  "module": "doodle.js",
+  "browser": "doodle.js",
+  "unpkg": "doodle.min.js",
+  "jsdelivr": "doodle.min.js",
+  "exports": {
+    ".": {
+      "import": "./doodle.js",
+      "default": "./doodle.js"
+    },
+    "./min": "./doodle.min.js",
+    "./doodle.js": "./doodle.js",
+    "./doodle.min.js": "./doodle.min.js",
+    "./point-cloud-worker.js": "./point-cloud-worker.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "doodle.js",
+    "doodle.min.js",
+    "point-cloud-worker.js",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "keywords": [
+    "deepzoom",
+    "openseadragon",
+    "annotation",
+    "labeling",
+    "image-annotation",
+    "webgl2",
+    "point-cloud"
+  ],
+  "author": "红叶",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WT-SML/doodle.git"
+  },
+  "bugs": {
+    "url": "https://github.com/WT-SML/doodle/issues"
+  },
+  "homepage": "https://wt-sml.github.io/doodle/docs/",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  }
+}

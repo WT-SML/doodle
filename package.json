@@ -2,10 +2,19 @@
   "name": "doodle",
   "private": true,
   "version": "2.0.0",
+  "description": "基于 OpenSeadragon 的 DeepZoom 标注插件：WebGL2 渲染、可编辑标注与点云。",
+  "author": "红叶",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WT-SML/doodle.git"
+  },
+  "homepage": "https://wt-sml.github.io/doodle/docs/",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/write-route-pages.mjs",
+    "build": "vite build && node scripts/write-route-pages.mjs && node scripts/build-readme.mjs",
+    "build:readme": "node scripts/build-readme.mjs",
     "preview": "vite preview",
     "build-lib": "rollup -c",
     "test": "node doodle/tests/point-cloud.test.mjs"

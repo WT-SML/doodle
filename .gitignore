@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 *.local
 .vite-cache
+release/
 
 # Editor directories and files
 .vscode/*

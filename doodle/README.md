@@ -158,7 +158,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 仍未做 / 后续：
 
-- **npm 发布**：当前 `doodle-dist` 含 `doodle.js/min` + `point-cloud-worker.js` 已可构建，但尚未发布；根包仍为 private 工作区。
+- **npm 发布**：`doodle-dist` 已准备为可发布的 `@wtsml/doodle@2.0.0` 包（`doodle.js/min` + `point-cloud-worker.js`、双语 README、LICENSE、第三方声明）；进入 `doodle-dist` 执行 `npm publish`（或 `pnpm publish`）发布。根包仍为 private 工作区。
 - 全 DPR2 100k depth prepass / early-z 或 raster cache（当前 full-DPR2 100k ~20fps，自适应 DPR 是产品路径）。
 - Worker 输入生成也移入 Worker / 流式数据源（当前调用方生成 positions/colors 仍占主线程 ~70–87ms）；筛选改成增量 GPU mask（当前子集重建 ~100–160ms）。
 - 点云按任意数值属性列过滤（当前 `where` 回调可查询任意可推导属性，但未存储独立 attribute 列）；LOD 层按属性筛选仍需重建子集。

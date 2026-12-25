@@ -39,6 +39,13 @@ export const changelogContent = {
             ],
           },
           {
+            label: "发布",
+            items: [
+              "发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js + point-cloud-worker.js。",
+              "提供中文 / 英文 README、MIT LICENSE 与第三方许可声明。",
+            ],
+          },
+          {
             label: "修复",
             items: [
               "长按拖动释放后正确提交 onUpdate，并保持选中。",
@@ -189,6 +196,13 @@ export const changelogContent = {
               "Simplified Chinese / English interface with persisted language choice.",
               "Annotations and Point cloud cards became translucent floating cards at bottom-left; cloud options stay hidden until loaded.",
               "Reworked toolbar and status bar, including cloud / annotation hit information.",
+            ],
+          },
+          {
+            label: "Release",
+            items: [
+              "Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js + point-cloud-worker.js.",
+              "Chinese / English READMEs, MIT LICENSE and third-party notices included.",
             ],
           },
           {
