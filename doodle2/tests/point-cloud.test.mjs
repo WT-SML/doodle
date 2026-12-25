@@ -6,6 +6,7 @@
 import assert from "node:assert/strict"
 import {
   buildPointCloud, pickPoint, rgbaToHex, POINT_CLOUD_VERSION, MAX_PALETTE,
+  getPointCloudCategories, filterPointCloud, queryPointCloud,
 } from "../point-cloud.js"
 
 let passed = 0
@@ -415,7 +416,8 @@ test("default colour mode: 1M uniform — bounds 4096, 7 LOD cells span/8..span/
     colors[i] = hexes[Math.floor((ang / (Math.PI * 2)) * 8 + ring * 1.8) % 8]
   }
   const t0 = performance.now()
-  const ds = buildPointCloud({ positions, colors }, { width: 4096, height: 4096 })
+  const progress = []
+  const ds = buildPointCloud({ positions, colors }, { width: 4096, height: 4096, onProgress: (p) => progress.push(p) })
   const ms = performance.now() - t0
   console.log(`      1M build (Node): ${ms.toFixed(0)}ms; bytes ${(ds.bytes.total / 1048576).toFixed(1)}MB; LOD ${ds.lod.map((l) => l.n).join("/")}`)
   assert.equal(ds.n, n)
@@ -430,6 +432,33 @@ test("default colour mode: 1M uniform — bounds 4096, 7 LOD cells span/8..span/
   assert.equal(ds.hit.cols, 64)
   assert.equal(ds.hit.idx.length, n)
   assert.equal(ds.exact.origin.length, n)
+  assert.ok(ds.exact.cats instanceof Uint8Array)
+  assert.equal(ds.exact.cats.length, n)
+  assert.equal(ds.bytes.exactCats, n)
+  assert.equal(ds.bytes.total, Object.entries(ds.bytes).filter(([k]) => k !== "total").reduce((s, [, v]) => s + v, 0), "bytes.total == sum of parts")
+  assert.equal(ds.bytes.total, 26516420, "1M 8-colour TypedArray bytes after exact.cats (+1MB)")
+  assert.equal(ds.version, 2)
+  // progress: monotonic overall fraction, all build phases, ends at done/1
+  assert.ok(progress.length >= 6)
+  for (let i = 1; i < progress.length; i++) assert.ok(progress[i].fraction >= progress[i - 1].fraction, "progress monotonic")
+  assert.equal(progress[0].phase, "parse")
+  assert.equal(progress[0].fraction, 0)
+  assert.equal(progress.at(-1).phase, "done")
+  assert.equal(progress.at(-1).fraction, 1)
+  for (const ph of ["parse", "colors", "tileSort", "hit", "lod", "done"]) assert.ok(progress.some((p) => p.phase === ph), `progress has ${ph}`)
+  // exact.cats is the palette bin and reconstructs each point's exact colour
+  const binCounts = new Uint32Array(ds.palette.length)
+  for (let j = 0; j < n; j++) {
+    const c = ds.exact.cats[j]
+    assert.ok(c < ds.palette.length)
+    binCounts[c]++
+    const p = ds.palette[c].rgba
+    assert.equal(ds.exact.colors[4 * j], p[0])
+    assert.equal(ds.exact.colors[4 * j + 1], p[1])
+    assert.equal(ds.exact.colors[4 * j + 2], p[2])
+    assert.equal(ds.exact.colors[4 * j + 3], p[3])
+  }
+  for (let c = 0; c < binCounts.length; c++) assert.equal(binCounts[c], ds.colorStats[c].count)
   for (const layer of ds.lod) {
     let sum = 0
     for (let i = 0; i < layer.n; i++) sum += layer.counts[i]
@@ -451,6 +480,94 @@ test("default colour mode: 1M uniform — bounds 4096, 7 LOD cells span/8..span/
   }
   assert.ok(checkedMax < 5000, `home hit checks a small neighbourhood (max ${checkedMax} of 1M)`)
   assert.ok(ds.bytes.total < 30 * 1048576, "TypedArray bytes reasonable")
+
+  // ── 1M filterPointCloud: counts / grid / sourceIndex remap / timing ────────
+  const tF = performance.now()
+  const sub = filterPointCloud(ds, [0, 1, 2])
+  const filterMs = performance.now() - tF
+  const wantN = binCounts[0] + binCounts[1] + binCounts[2]
+  console.log(`      1M filter [0,1,2] (Node): ${filterMs.toFixed(0)}ms → n=${sub.n}; LOD ${sub.lod.map((l) => l.n).join("/")}`)
+  assert.equal(sub.n, wantN)
+  assert.deepEqual(sub.lodCells, ds.lodCells)
+  assert.equal(sub.lod.length, 7)
+  for (const layer of sub.lod) assert.equal(layer.counts.reduce((s, c) => s + c, 0), wantN)
+  assert.equal(sub.colorStats[0].count, binCounts[0])
+  assert.equal(sub.colorStats[1].count, binCounts[1])
+  assert.equal(sub.colorStats[2].count, binCounts[2])
+  assert.equal(sub.colorStats[3].count, 0, "excluded categories remain listed with count 0")
+  const invOrigin = new Uint32Array(n)
+  for (let i = 0; i < n; i++) invOrigin[ds.exact.origin[i]] = i
+  for (let j = 0; j < sub.n; j++) {
+    const baseIdx = invOrigin[sub.exact.origin[j]]
+    assert.ok(baseIdx !== undefined)
+    assert.equal(sub.exact.pos[2 * j], ds.exact.pos[2 * baseIdx])
+    assert.equal(sub.exact.cats[j], ds.exact.cats[baseIdx])
+    assert.equal(sub.exact.colors[4 * j], ds.exact.colors[4 * baseIdx])
+    assert.ok([0, 1, 2].includes(sub.exact.cats[j]))
+  }
+  assert.ok(filterMs < 350, `1M filter should stay well under 0.35s in Node (measured ${filterMs.toFixed(0)}ms)`)
+
+  // ── 1M queryPointCloud: correctness + scan performance ─────────────────────
+  const tQ = performance.now()
+  const qAll = queryPointCloud(ds, { limit: 100 })
+  const qAllMs = performance.now() - tQ
+  assert.equal(qAll.total, n)
+  assert.equal(qAll.count, 100)
+  assert.equal(qAll.points.length, 100)
+  assert.equal(qAll.checked, n)
+  assert.equal(qAll.categories.reduce((s, c) => s + c.count, 0), n)
+  for (let c = 0; c < 8; c++) assert.equal(qAll.categories[c].count, ds.colorStats[c].count)
+  assert.equal(qAll.points[0].index, 0)
+  assert.equal(qAll.points[0].sourceIndex, ds.exact.origin[0])
+  assert.equal(qAll.points[0].x, ds.exact.pos[0])
+  assert.equal(qAll.points[0].category, ds.exact.cats[0])
+  assert.equal(qAll.points[0].color, rgbaToHex(ds.exact.colors[0], ds.exact.colors[1], ds.exact.colors[2], ds.exact.colors[3]))
+
+  const qCat = queryPointCloud(ds, { categories: [0, 2], limit: 1000 })
+  assert.equal(qCat.total, binCounts[0] + binCounts[2])
+  assert.equal(qCat.count, 1000)
+  assert.equal(qCat.categories[0].count, binCounts[0])
+  assert.equal(qCat.categories[1].count, 0)
+  for (const p of qCat.points) assert.ok(p.category === 0 || p.category === 2)
+
+  const rect = { minX: 1000, minY: 1000, maxX: 2000, maxY: 2000 }
+  let bruteRect = 0
+  for (let i = 0; i < n; i++) {
+    const x = ds.exact.pos[2 * i], y = ds.exact.pos[2 * i + 1]
+    if (x >= rect.minX && x <= rect.maxX && y >= rect.minY && y <= rect.maxY) bruteRect++
+  }
+  const qRect = queryPointCloud(ds, { worldRect: rect, limit: 100 })
+  assert.equal(qRect.total, bruteRect)
+  for (const p of qRect.points) assert.ok(p.x >= rect.minX && p.x <= rect.maxX && p.y >= rect.minY && p.y <= rect.maxY)
+
+  const qWhere = queryPointCloud(ds, { where: (p) => p.category === 1, limit: 100 })
+  assert.equal(qWhere.total, binCounts[1])
+  assert.equal(qWhere.points.length, 100)
+  for (const p of qWhere.points) assert.equal(p.category, 1)
+
+  // best-of-3 scan timings (report + target ≤20ms for category/worldRect scans)
+  const scan = (opts) => {
+    let best = Infinity
+    for (let k = 0; k < 3; k++) {
+      const t = performance.now()
+      queryPointCloud(ds, opts)
+      best = Math.min(best, performance.now() - t)
+    }
+    return best
+  }
+  const times = {
+    all: scan({ limit: 100 }),
+    categories: scan({ categories: [0, 2], limit: 100 }),
+    worldRect: scan({ worldRect: rect, limit: 100 }),
+    whereCategory: scan({ where: (p) => p.category === 1, limit: 100 }),
+    whereX: scan({ where: (p) => p.x > 3000, limit: 100 }),
+  }
+  console.log(`      1M query (Node best of 3): all ${times.all.toFixed(1)}ms, cats ${times.categories.toFixed(1)}ms, rect ${times.worldRect.toFixed(1)}ms, where-cat ${times.whereCategory.toFixed(1)}ms, where-x ${times.whereX.toFixed(1)}ms; first-scan ${qAllMs.toFixed(1)}ms`)
+  assert.ok(times.all <= 20, `1M scan all ≤20ms (got ${times.all.toFixed(1)}ms)`)
+  assert.ok(times.categories <= 20, `1M scan categories ≤20ms (got ${times.categories.toFixed(1)}ms)`)
+  assert.ok(times.worldRect <= 20, `1M scan worldRect ≤20ms (got ${times.worldRect.toFixed(1)}ms)`)
+  assert.ok(times.whereCategory <= 40, `1M where(category) ≤40ms (got ${times.whereCategory.toFixed(1)}ms)`)
+  assert.ok(times.whereX <= 40, `1M where(x) ≤40ms (got ${times.whereX.toFixed(1)}ms)`)
 })
 
 test("width/height extend bounds to the image rect; opts.bounds works; LOD cells follow resulting span", () => {
@@ -524,6 +641,462 @@ test("deterministic rebuild; invalid inputs fail loudly; positions as number[]",
   // custom lodCells
   const lc = buildPointCloud({ positions: raw.positions, colors: raw.colors }, { lodCells: [10, 40, 160] })
   assert.deepEqual(lc.lodCells, [160, 40, 10])
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task-9: exact.cats, categories, filterPointCloud, queryPointCloud, onProgress
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("exact.cats maps every point to its palette bin; getPointCloudCategories (8-colour + top-K/other); onProgress", () => {
+  const n = 4000
+  const raw = makeData(n, { minX: -200, minY: 50, width: 1200, height: 700 })
+  const ds = buildPointCloud({ positions: raw.positions, colors: raw.colors })
+  assert.ok(ds.exact.cats instanceof Uint8Array)
+  assert.equal(ds.exact.cats.length, n)
+  const cats = ds.exact.cats
+  const binCounts = new Uint32Array(8)
+  for (let j = 0; j < n; j++) {
+    const c = cats[j]
+    assert.ok(c >= 0 && c < 8, "cat within palette bins")
+    binCounts[c]++
+    const p = ds.palette[c].rgba
+    assert.equal(ds.exact.colors[4 * j], p[0])
+    assert.equal(ds.exact.colors[4 * j + 1], p[1])
+    assert.equal(ds.exact.colors[4 * j + 2], p[2])
+    assert.equal(ds.exact.colors[4 * j + 3], p[3])
+  }
+  const list = getPointCloudCategories(ds)
+  assert.equal(list.length, 8)
+  assert.deepEqual(getPointCloudCategories(null), [])
+  let sum = 0
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]
+    assert.equal(c.index, i)
+    assert.equal(c.count, binCounts[i])
+    assert.equal(c.count, ds.colorStats[i].count)
+    assert.equal(c.key, ds.palette[i].color >>> 0)
+    assert.equal(c.colorInt, c.key)
+    assert.equal(c.color, ds.palette[i].hex)
+    assert.equal(c.hex, c.color)
+    assert.match(c.color, /^#[0-9a-f]{6}$/)
+    assert.deepEqual(c.rgba, ds.palette[i].rgba)
+    assert.equal(c.other, undefined)
+    assert.equal(c.present, c.count > 0)
+    sum += c.count
+    if (i > 0) assert.ok(list[i - 1].count >= c.count, "categories are frequency-sorted")
+  }
+  assert.equal(sum, n)
+
+  // ---- top-K with other bucket: cats 0..K-1 are palette, K is other (last) ----
+  const n2 = 3000
+  const rnd = mulberry32(31415)
+  const pos2 = new Float32Array(n2 * 2)
+  const col2 = new Uint32Array(n2)
+  for (let i = 0; i < n2; i++) {
+    pos2[2 * i] = rnd() * 900
+    pos2[2 * i + 1] = rnd() * 600
+    const idx = Math.min(99, Math.floor(Math.pow(rnd(), 1.6) * 100))
+    col2[i] = (0x101010 + idx * 0x020305) & 0xffffff
+  }
+  const dsK = buildPointCloud({ positions: pos2, colors: col2 }, { maxPalette: 8 })
+  assert.equal(dsK.uniqueColors, 100)
+  assert.equal(dsK.palette.length, 8)
+  assert.ok(dsK.otherCount > 0)
+  const listK = getPointCloudCategories(dsK)
+  assert.equal(listK.length, 9)
+  assert.equal(listK[8].index, 8)
+  assert.equal(listK[8].other, true)
+  assert.equal(listK[8].count, dsK.otherCount)
+  assert.equal(listK[8].key, dsK.otherColor >>> 0)
+  assert.equal(listK[8].color, dsK.colorStats.at(-1).hex)
+  assert.equal(listK.reduce((s, c) => s + c.count, 0), n2)
+  const keyToBin = new Map(dsK.paletteKeys.map((k, i) => [k >>> 0, i]))
+  const cntK = new Uint32Array(9)
+  for (let j = 0; j < n2; j++) {
+    const o = 4 * j
+    const key = ((dsK.exact.colors[o + 3] << 24) | (dsK.exact.colors[o] << 16) | (dsK.exact.colors[o + 1] << 8) | dsK.exact.colors[o + 2]) >>> 0
+    const expect = keyToBin.get(key) ?? 8
+    assert.equal(dsK.exact.cats[j], expect, "top-K colour -> palette bin; others -> last bin")
+    cntK[dsK.exact.cats[j]]++
+  }
+  for (let i = 0; i < 9; i++) assert.equal(cntK[i], listK[i].count)
+  assert.ok(cntK[8] > 0, "some points are in the other bucket")
+  assert.equal(getPointCloudCategories(dsK).at(-1).other, true)
+
+  // ---- onProgress: monotonic, named phases, ends at done/1; throwing UI is harmless ----
+  const ev = []
+  const dsP = buildPointCloud({ positions: raw.positions, colors: raw.colors }, { onProgress: (p) => ev.push(p) })
+  assert.equal(dsP.n, n)
+  assert.ok(ev.length >= 6)
+  for (let i = 0; i < ev.length; i++) {
+    assert.equal(typeof ev[i].phase, "string")
+    assert.ok(ev[i].fraction >= 0 && ev[i].fraction <= 1)
+    if (i) assert.ok(ev[i].fraction >= ev[i - 1].fraction, "fraction monotonic")
+  }
+  assert.equal(ev[0].phase, "parse")
+  assert.equal(ev[0].fraction, 0)
+  assert.equal(ev.at(-1).phase, "done")
+  assert.equal(ev.at(-1).fraction, 1)
+  for (const ph of ["parse", "colors", "tileSort", "hit", "lod", "done"]) assert.ok(ev.some((p) => p.phase === ph), `phase ${ph}`)
+  let threw = 0
+  const dsT = buildPointCloud({ positions: raw.positions, colors: raw.colors }, { onProgress: () => { threw++; throw new Error("ui boom") } })
+  assert.equal(dsT.n, n)
+  assert.ok(threw > 0, "onProgress was invoked")
+  // empty dataset progress still monotonic and ends at 1
+  const ev0 = []
+  buildPointCloud({ positions: new Float32Array(0) }, { onProgress: (p) => ev0.push(p) })
+  assert.ok(ev0.length >= 2)
+  for (let i = 1; i < ev0.length; i++) assert.ok(ev0[i].fraction >= ev0[i - 1].fraction)
+  assert.equal(ev0.at(-1).phase, "done")
+  assert.equal(ev0.at(-1).fraction, 1)
+})
+
+test("filterPointCloud: subset counts, colours, sourceIndex remap, grid preserved; empty; chained filter", () => {
+  const n = 8000
+  const raw = makeData(n, { minX: -300, minY: 100, width: 1600, height: 800 })
+  const base = buildPointCloud({ positions: raw.positions, colors: raw.colors })
+  const inv = new Uint32Array(n)
+  for (let i = 0; i < n; i++) inv[base.exact.origin[i]] = i
+  const baseCats = base.exact.cats
+  const sel = [1, 3, 5]
+  const wantN = sel.reduce((s, c) => s + base.colorStats[c].count, 0)
+  const f = filterPointCloud(base, sel)
+  assert.equal(f.n, wantN)
+  assert.equal(f.count, wantN)
+  assert.deepEqual(f.bounds, base.bounds)
+  assert.equal(f.span, base.span)
+  assert.deepEqual(f.lodCells, base.lodCells)
+  assert.equal(f.lod.length, 7)
+  assert.equal(f.meta.tileDivisions, base.meta.tileDivisions)
+  assert.equal(f.meta.tileSize, base.meta.tileSize)
+  assert.equal(f.meta.tilesX, base.meta.tilesX)
+  assert.equal(f.meta.tilesY, base.meta.tilesY)
+  assert.equal(f.hit.cols, base.hit.cols)
+  assert.equal(f.hit.cellW, base.hit.cellW)
+  assert.equal(f.hit.cellH, base.hit.cellH)
+  assert.equal(f.exact.cats.length, wantN)
+  assert.equal(f.exact.origin.length, wantN)
+  assert.equal(f.meta.filtered, true)
+  assert.deepEqual(f.filter.categories, [1, 3, 5])
+  assert.equal(f.filter.sourceN, n)
+  assert.equal(f.filter.count, wantN)
+
+  // every filtered point maps to its base row via the ORIGINAL input sourceIndex;
+  // relative order is preserved (baseIdx strictly increasing).
+  let prevBase = -1
+  for (let j = 0; j < f.n; j++) {
+    const src = f.exact.origin[j]
+    assert.ok(src >= 0 && src < n)
+    const bi = inv[src]
+    assert.ok(bi > prevBase, "same relative order as the base exact layer")
+    prevBase = bi
+    assert.equal(f.exact.origin[j], base.exact.origin[bi])
+    assert.equal(f.exact.pos[2 * j], base.exact.pos[2 * bi])
+    assert.equal(f.exact.pos[2 * j + 1], base.exact.pos[2 * bi + 1])
+    assert.equal(f.exact.cats[j], base.exact.cats[bi])
+    for (let k = 0; k < 4; k++) assert.equal(f.exact.colors[4 * j + k], base.exact.colors[4 * bi + k])
+    assert.ok(sel.includes(f.exact.cats[j]))
+    // origin points at the original input position
+    assert.equal(raw.positions[2 * src], f.exact.pos[2 * j])
+  }
+  for (const layer of f.lod) {
+    assert.equal(layer.counts.reduce((s, c) => s + c, 0), wantN, `filtered LOD cell=${layer.cell} count sum`)
+    let acc = 0
+    for (const ch of layer.chunks) { assert.equal(ch.start, acc); acc += ch.count }
+    assert.equal(acc, layer.n)
+  }
+  assert.deepEqual(f.lodCells, base.lodCells, "LOD cell values stay identical")
+  assert.deepEqual(f.fidelity.map((x) => x.cell), base.fidelity.map((x) => x.cell))
+
+  // palette / colorStats keep the SAME bin index space; counts are recomputed
+  assert.deepEqual(f.paletteKeys, base.paletteKeys)
+  assert.equal(f.palette.length, 8)
+  assert.equal(f.colorStats.length, 8)
+  const fList = getPointCloudCategories(f)
+  assert.equal(fList.length, 8)
+  for (let c = 0; c < 8; c++) {
+    const expect = sel.includes(c) ? base.colorStats[c].count : 0
+    assert.equal(f.colorStats[c].count, expect)
+    assert.equal(fList[c].count, expect)
+    assert.equal(fList[c].index, c)
+    assert.equal(fList[c].key, base.paletteKeys[c] >>> 0)
+  }
+  assert.equal(fList.reduce((s, c) => s + c.count, 0), wantN)
+  assert.equal(f.bytes.total, Object.entries(f.bytes).filter(([k]) => k !== "total").reduce((s, [, v]) => s + v, 0))
+
+  // null / undefined / categories covering ALL POINTS -> same dataset object
+  assert.equal(filterPointCloud(base, null), base)
+  assert.equal(filterPointCloud(base, undefined), base)
+  assert.equal(filterPointCloud(base, [0, 1, 2, 3, 4, 5, 6, 7]), base)
+  assert.equal(filterPointCloud(base, [...new Set(Array.from(baseCats))]), base)
+  // duplicates / unsorted input -> same point set as [1,3,5]
+  const fDup = filterPointCloud(base, [5, 1, 3, 1])
+  assert.equal(fDup.n, f.n)
+  for (let j = 0; j < f.n; j++) assert.equal(fDup.exact.origin[j], f.exact.origin[j])
+  // invalid bins are ignored
+  assert.equal(filterPointCloud(base, [999, 1]).n, base.colorStats[1].count)
+  assert.equal(filterPointCloud(base, [-2]).n, 0)
+
+  // empty categories -> 0-point dataset, BUT bounds / lodCells / palette space retained
+  const e = filterPointCloud(base, [])
+  assert.equal(e.n, 0)
+  assert.equal(e.count, 0)
+  assert.deepEqual(e.bounds, base.bounds)
+  assert.deepEqual(e.lodCells, base.lodCells)
+  assert.equal(e.lod.length, 7)
+  for (const layer of e.lod) { assert.equal(layer.n, 0); assert.equal(layer.chunks.length, 0) }
+  assert.equal(e.exact.cats.length, 0)
+  assert.equal(e.exact.chunks.length, 0)
+  assert.equal(e.hit.idx.length, 0)
+  assert.equal(e.hit.start.length, base.hit.start.length)
+  assert.deepEqual(e.paletteKeys, base.paletteKeys)
+  const eList = getPointCloudCategories(e)
+  assert.equal(eList.length, 8)
+  assert.equal(eList.reduce((s, c) => s + c.count, 0), 0)
+  assert.ok(eList.every((c) => c.count === 0 && c.present === false))
+  assert.equal(queryPointCloud(e, { limit: 10 }).total, 0)
+  assert.equal(queryPointCloud(e, { limit: 10 }).checked, 0)
+  assert.equal(filterPointCloud(e, []).n, 0)
+  assert.equal(filterPointCloud(e, [1]).n, 0)
+
+  // chained filter: original sourceIndex survives; result matches one-shot filter
+  const f1 = filterPointCloud(base, [0, 1, 2, 3])
+  const f2 = filterPointCloud(f1, [2, 3, 4])
+  const direct = filterPointCloud(base, [2, 3])
+  assert.equal(f2.n, direct.n)
+  assert.equal(f2.colorStats[2].count, direct.colorStats[2].count)
+  assert.equal(f2.colorStats[3].count, direct.colorStats[3].count)
+  assert.equal(f2.colorStats[0].count, 0)
+  assert.equal(f2.colorStats[4].count, 0)
+  for (let j = 0; j < f2.n; j++) {
+    assert.equal(f2.exact.origin[j], direct.exact.origin[j], "chained origin is still the original input index")
+    assert.equal(f2.exact.pos[2 * j], direct.exact.pos[2 * j])
+    assert.equal(f2.exact.cats[j], direct.exact.cats[j])
+    assert.ok([2, 3].includes(f2.exact.cats[j]))
+    assert.equal(raw.positions[2 * f2.exact.origin[j]], f2.exact.pos[2 * j])
+  }
+  assert.equal(f2.exact.origin.length, direct.exact.origin.length)
+  assert.throws(() => filterPointCloud(null, [1]), /dataset/)
+})
+
+test("queryPointCloud: categories / worldRect / where / pagination / histograms; filtered datasets; other-bin exact colours", () => {
+  const n = 12000
+  const raw = makeData(n, { minX: -200, minY: 50, width: 1800, height: 900 })
+  const base = buildPointCloud({ positions: raw.positions, colors: raw.colors })
+  const cats = base.exact.cats
+  const pos = base.exact.pos
+  const cols = base.exact.colors
+  const origin = base.exact.origin
+  const hexOf = (i) => rgbaToHex(cols[4 * i], cols[4 * i + 1], cols[4 * i + 2], cols[4 * i + 3])
+
+  const qAll = queryPointCloud(base, {})
+  assert.equal(qAll.count, 100, "default limit 100")
+  assert.equal(qAll.points.length, 100)
+  assert.equal(qAll.total, n)
+  assert.equal(qAll.checked, n)
+  assert.equal(qAll.scanned, n)
+  assert.equal(qAll.limit, 100)
+  assert.equal(qAll.offset, 0)
+  assert.equal(qAll.filterCategories, null)
+  assert.equal(qAll.categories.length, 8)
+  assert.equal(qAll.categories.reduce((s, c) => s + c.count, 0), n)
+  for (let c = 0; c < 8; c++) assert.equal(qAll.categories[c].count, base.colorStats[c].count)
+  let lastIdx = -1
+  for (const p of qAll.points) {
+    assert.ok(p.index > lastIdx, "points in internal tile order")
+    lastIdx = p.index
+    assert.equal(p.sourceIndex, origin[p.index])
+    assert.equal(p.x, pos[2 * p.index])
+    assert.equal(p.y, pos[2 * p.index + 1])
+    assert.equal(p.category, cats[p.index])
+    assert.equal(p.color, hexOf(p.index))
+    assert.equal(p.hex, p.color)
+    assert.equal(p.rgba.join(","), [cols[4 * p.index], cols[4 * p.index + 1], cols[4 * p.index + 2], cols[4 * p.index + 3]].join(","))
+  }
+
+  // ---- categories bin index array ----
+  const sel = [1, 4]
+  const wantSel = sel.reduce((s, c) => s + base.colorStats[c].count, 0)
+  const qc = queryPointCloud(base, { categories: sel, limit: n })
+  assert.equal(qc.total, wantSel)
+  assert.equal(qc.count, wantSel)
+  assert.equal(qc.points.length, wantSel)
+  assert.deepEqual(qc.filterCategories, [1, 4])
+  for (const p of qc.points) assert.ok(p.category === 1 || p.category === 4)
+  assert.equal(qc.categories[1].count, base.colorStats[1].count)
+  assert.equal(qc.categories[4].count, base.colorStats[4].count)
+  assert.equal(qc.categories[0].count, 0)
+  assert.equal(qc.categories.reduce((s, c) => s + c.count, 0), wantSel)
+  // invalid bins are ignored; numeric is accepted leniently
+  assert.equal(queryPointCloud(base, { categories: [999, 1] }).total, base.colorStats[1].count)
+  assert.equal(queryPointCloud(base, { categories: 1 }).total, base.colorStats[1].count)
+  // only invalid bins -> same as an empty selection: short-circuit, nothing scanned
+  const qz = queryPointCloud(base, { categories: [999] })
+  assert.equal(qz.total, 0)
+  assert.equal(qz.checked, 0)
+
+  // ---- worldRect (all three forms) ----
+  const rm = { minX: 100, minY: 200, maxX: 700, maxY: 500 }
+  let wantRect = 0
+  for (let i = 0; i < n; i++) {
+    const x = pos[2 * i], y = pos[2 * i + 1]
+    if (x >= rm.minX && x <= rm.maxX && y >= rm.minY && y <= rm.maxY) wantRect++
+  }
+  assert.ok(wantRect > 100)
+  const qr = queryPointCloud(base, { worldRect: rm, limit: 100 })
+  assert.equal(qr.total, wantRect)
+  for (const p of qr.points) assert.ok(p.x >= rm.minX && p.x <= rm.maxX && p.y >= rm.minY && p.y <= rm.maxY)
+  assert.equal(queryPointCloud(base, { worldRect: { x: 100, y: 200, width: 600, height: 300 } }).total, wantRect)
+  assert.equal(queryPointCloud(base, { worldRect: [100, 200, 700, 500] }).total, wantRect)
+  assert.equal(queryPointCloud(base, { worldRect: { minX: 99999, minY: 99999, maxX: 100000, maxY: 100000 } }).total, 0)
+
+  // ---- where(pointInfo): attributes, exact colour getters, lazy reuse ----
+  const midX = 600
+  let wantWhere = 0
+  for (let i = 0; i < n; i++) if (cats[i] === 2 && pos[2 * i] < midX) wantWhere++
+  let cap = null
+  let calls = 0
+  const qw = queryPointCloud(base, {
+    where: (p) => {
+      calls++
+      if (!cap) {
+        cap = {
+          index: p.index, sourceIndex: p.sourceIndex, x: p.x, y: p.y, category: p.category, cat: p.cat,
+          r: p.r, g: p.g, b: p.b, a: p.a, color: p.color, hex: p.hex, rgba: [...p.rgba], colorInt: p.colorInt,
+          categoryColor: p.categoryColor, categoryKey: p.categoryKey,
+        }
+      }
+      return p.category === 2 && p.x < midX
+    },
+    limit: 500,
+  })
+  assert.equal(calls, n, "where runs for every candidate passing categories/worldRect (all here)")
+  assert.equal(qw.total, wantWhere)
+  assert.ok(qw.points.length > 0)
+  for (const p of qw.points) {
+    assert.equal(p.category, 2)
+    assert.ok(p.x < midX)
+    assert.equal(p.color, hexOf(p.index))
+  }
+  assert.ok(cap)
+  assert.equal(cap.index, 0, "where runs over all candidates in internal order; first call is index 0")
+  assert.equal(cap.sourceIndex, origin[cap.index])
+  assert.equal(cap.color, hexOf(cap.index))
+  assert.equal(cap.hex, cap.color)
+  assert.equal(cap.rgba.join(","), [cols[4 * cap.index], cols[4 * cap.index + 1], cols[4 * cap.index + 2], cols[4 * cap.index + 3]].join(","))
+  assert.equal(cap.colorInt, (((cols[4 * cap.index + 3] << 24) | (cols[4 * cap.index] << 16) | (cols[4 * cap.index + 1] << 8) | cols[4 * cap.index + 2]) >>> 0))
+  assert.equal(cap.categoryColor, base.palette[cap.category].hex)
+  assert.equal(cap.categoryKey, base.palette[cap.category].color >>> 0)
+  assert.equal(cap.cat, cap.category)
+  assert.equal(cap.x, pos[2 * cap.index])
+  assert.equal(cap.y, pos[2 * cap.index + 1])
+
+  // where + categories + worldRect combined vs brute force
+  const wr2 = { minX: 0, minY: 50, maxX: 1200, maxY: 650 }
+  let wantCombo = 0
+  for (let i = 0; i < n; i++) {
+    const x = pos[2 * i], y = pos[2 * i + 1]
+    if ([0, 1, 4].includes(cats[i]) && x >= wr2.minX && x <= wr2.maxX && y >= wr2.minY && y <= wr2.maxY && cols[4 * i] > 100) wantCombo++
+  }
+  const qcombo = queryPointCloud(base, { categories: [0, 1, 4], worldRect: wr2, where: (p) => p.r > 100, limit: n })
+  assert.equal(qcombo.total, wantCombo)
+  for (const p of qcombo.points) assert.ok([0, 1, 4].includes(p.category) && p.x >= wr2.minX && p.x <= wr2.maxX && p.y >= wr2.minY && p.y <= wr2.maxY && p.r > 100)
+
+  // ---- pagination ----
+  const page20 = queryPointCloud(base, { limit: 20 })
+  const page5 = queryPointCloud(base, { limit: 5, offset: 7 })
+  assert.equal(page5.count, 5)
+  assert.equal(page5.points.length, 5)
+  assert.equal(page5.total, n)
+  assert.equal(page5.offset, 7)
+  for (let k = 0; k < 5; k++) {
+    assert.equal(page5.points[k].index, page20.points[7 + k].index)
+    assert.equal(page5.points[k].x, page20.points[7 + k].x)
+    assert.equal(page5.points[k].color, page20.points[7 + k].color)
+  }
+  const past = queryPointCloud(base, { offset: n + 10, limit: 5 })
+  assert.equal(past.count, 0)
+  assert.equal(past.points.length, 0)
+  assert.equal(past.total, n)
+  const lim0 = queryPointCloud(base, { limit: 0 })
+  assert.equal(lim0.count, 0)
+  assert.equal(lim0.total, n)
+  assert.equal(queryPointCloud(base, { limit: 1e9 }).count, n)
+
+  // ---- empty categories short-circuit / empty dataset / filtered dataset ----
+  const qe = queryPointCloud(base, { categories: [] })
+  assert.equal(qe.total, 0)
+  assert.equal(qe.count, 0)
+  assert.equal(qe.checked, 0)
+  assert.equal(qe.scanned, 0)
+  assert.equal(qe.categories.length, 8)
+  assert.equal(qe.categories.reduce((s, c) => s + c.count, 0), 0)
+  assert.deepEqual(qe.filterCategories, [])
+  const qnull = queryPointCloud(null, {})
+  assert.equal(qnull.total, 0)
+  assert.equal(qnull.count, 0)
+  assert.deepEqual(qnull.categories, [])
+  assert.equal(queryPointCloud(filterPointCloud(base, [])).total, 0)
+
+  const f = filterPointCloud(base, [1, 3])
+  const qf = queryPointCloud(f, { limit: f.n })
+  assert.equal(qf.total, f.n)
+  assert.equal(qf.count, f.n)
+  for (const p of qf.points) {
+    assert.equal(f.exact.origin[p.index], p.sourceIndex)
+    assert.equal(raw.positions[2 * p.sourceIndex], p.x, "filtered query sourceIndex → original input point")
+    assert.equal(raw.positions[2 * p.sourceIndex + 1], p.y)
+    assert.ok(p.category === 1 || p.category === 3)
+    assert.equal(p.index, f.hit.idx.length ? p.index : p.index)
+  }
+  const qfc = queryPointCloud(f, { categories: [1], limit: f.n })
+  assert.equal(qfc.total, f.colorStats[1].count)
+  for (const p of qfc.points) assert.equal(p.category, 1)
+
+  // ---- top-K other bucket: query returns EXACT point colours, category says other ----
+  const n2 = 3000
+  const rnd = mulberry32(2718)
+  const pos2 = new Float32Array(n2 * 2)
+  const col2 = new Uint32Array(n2)
+  for (let i = 0; i < n2; i++) {
+    pos2[2 * i] = rnd() * 800
+    pos2[2 * i + 1] = rnd() * 500
+    pos2[2 * i] = rnd() * 800
+    col2[i] = (0x203040 + Math.floor(rnd() * 100) * 0x030507) & 0xffffff
+  }
+  const dsK = buildPointCloud({ positions: pos2, colors: col2 }, { maxPalette: 8 })
+  const listK = getPointCloudCategories(dsK)
+  assert.equal(listK.length, 9)
+  assert.equal(listK[8].other, true)
+  assert.ok(dsK.otherCount > 0)
+  const qo = queryPointCloud(dsK, { categories: [8], limit: 50 })
+  assert.equal(qo.total, dsK.otherCount)
+  assert.equal(qo.count, Math.min(50, dsK.otherCount))
+  let diffFromRep = 0
+  for (const p of qo.points) {
+    assert.equal(p.category, 8)
+    const ec = [dsK.exact.colors[4 * p.index], dsK.exact.colors[4 * p.index + 1], dsK.exact.colors[4 * p.index + 2], dsK.exact.colors[4 * p.index + 3]]
+    assert.equal(p.rgba.join(","), ec.join(","), "other-bin query point keeps its exact RGBA")
+    assert.equal(p.color, rgbaToHex(ec[0], ec[1], ec[2], ec[3]))
+    if (p.color !== listK[8].color) diffFromRep++
+  }
+  assert.ok(diffFromRep > 0, "other points are not recoloured to the representative in query results")
+  let capOther = null
+  const qow = queryPointCloud(dsK, {
+    categories: [8],
+    where: (p) => {
+      if (!capOther) capOther = { index: p.index, color: p.color, categoryColor: p.categoryColor, category: p.category, rgba: [...p.rgba] }
+      return p.color !== listK[8].color
+    },
+    limit: 5,
+  })
+  assert.ok(qow.total > 0)
+  assert.ok(capOther)
+  assert.equal(capOther.category, 8)
+  assert.equal(capOther.categoryColor, listK[8].color)
+  assert.equal(capOther.color, rgbaToHex(dsK.exact.colors[4 * capOther.index], dsK.exact.colors[4 * capOther.index + 1], dsK.exact.colors[4 * capOther.index + 2], dsK.exact.colors[4 * capOther.index + 3]))
+  assert.notEqual(capOther.color, capOther.categoryColor)
+  assert.equal(capOther.rgba.join(","), [dsK.exact.colors[4 * capOther.index], dsK.exact.colors[4 * capOther.index + 1], dsK.exact.colors[4 * capOther.index + 2], dsK.exact.colors[4 * capOther.index + 3]].join(","))
 })
 
 run()

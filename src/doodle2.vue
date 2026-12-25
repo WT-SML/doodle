@@ -39,11 +39,23 @@ const state = reactive({
   brushColor: "#ff5d6c",
   readonly: false,
   busy: "",
+  busyProgress: null,
+  busyPhase: "",
   pointSize: 4,
   cloudMode: "auto",
   density: true,
   cloudCount: 0,
   cloudInfo: null,
+  categories: [],
+  selectedCats: [],
+  filtering: false,
+  filterProgress: 0,
+  queryVisible: false,
+  queryWhere: "none",
+  queryBusy: false,
+  queryResult: null,
+  queryError: "",
+  pathStyle: "v1",
   hoverPoint: null,
   selectedCloud: null,
   stats: null,
@@ -54,6 +66,12 @@ const state = reactive({
 const cloudLoaded = computed(() => state.cloudCount > 0)
 const shapeCount = computed(() => state.stats?.shapeCount ?? 0)
 const pointCount = computed(() => state.stats?.pointCloudCount ?? 0)
+const queryWhereOptions = {
+  none: "无附加条件",
+  red: "R ≥ 200",
+  bright: "max(R,G,B) ≥ 220",
+  left: "x < 图像宽度 / 2",
+}
 
 let rafId = 0
 let fpsFrames = 0
@@ -157,10 +175,7 @@ function setReadonly(v) {
 }
 function clearAll() {
   state.doodle?.clearAll()
-  state.cloudCount = 0
-  state.cloudInfo = null
-  state.hoverPoint = null
-  state.selectedCloud = null
+  resetCloudUi()
   state.stats = state.doodle?.getStats() || null
 }
 function clearShapes() {
@@ -168,8 +183,24 @@ function clearShapes() {
 }
 function clearCloud() {
   state.doodle?.clearPointCloud()
+  resetCloudUi()
+}
+
+let filterTimer = 0
+let filterSeq = 0
+function resetCloudUi() {
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = 0
+  filterSeq++
   state.cloudCount = 0
   state.cloudInfo = null
+  state.categories = []
+  state.selectedCats = []
+  state.filtering = false
+  state.filterProgress = 0
+  state.queryResult = null
+  state.queryError = ""
+  state.queryBusy = false
   state.hoverPoint = null
   state.selectedCloud = null
 }
@@ -177,6 +208,8 @@ function clearCloud() {
 async function withBusy(label, fn) {
   if (state.busy) return
   state.busy = label
+  state.busyProgress = null
+  state.busyPhase = ""
   await nextTick()
   await new Promise((r) => setTimeout(r, 30))
   try {
@@ -186,6 +219,8 @@ async function withBusy(label, fn) {
     message.error(String(err?.message || err))
   } finally {
     state.busy = ""
+    state.busyProgress = null
+    state.busyPhase = ""
   }
 }
 
@@ -218,18 +253,167 @@ function addMixed(n) {
   })
 }
 
+function phaseText(phase) {
+  const map = {
+    prepare: "准备输入",
+    read: "读取位置",
+    parse: "解析位置",
+    positions: "读取位置",
+    colors: "解析颜色",
+    palette: "构建调色板",
+    "tile-sort": "空间分块排序",
+    tileSort: "空间分块排序",
+    "tile-sort-ms": "空间分块排序",
+    hit: "构建命中索引",
+    lod: "聚合 LOD",
+    "lod-done": "LOD 收尾",
+    build: "构建点云",
+    upload: "分块传输输入",
+    finalize: "收尾",
+    done: "完成",
+    "filter-prepare": "准备筛选",
+    "filter-build": "筛选构建 LOD",
+    filterSelect: "筛选点",
+    filterSort: "筛选分块",
+    filterHit: "筛选命中索引",
+    filterLod: "筛选 LOD 聚合",
+    filterDone: "筛选完成",
+    "chunk-upload": "分块传输",
+  }
+  return map[phase] || phase || "处理中"
+}
+
 function loadCloud(n) {
   return withBusy(`生成并加载 ${n.toLocaleString()} 点云`, async () => {
     const s = state.viewer.source
+    state.busyProgress = 0
+    state.busyPhase = "生成输入数据"
+    await nextTick()
+    await new Promise((r) => requestAnimationFrame(r))
     const t0 = performance.now()
     const data = generatePointCloud(n, s.width, s.height, 0xd00d2026)
     const genMs = performance.now() - t0
-    const info = state.doodle.setPointCloud(data, { width: s.width, height: s.height })
+    state.busyProgress = 0
+    state.busyPhase = "准备 Worker"
+    await nextTick()
+    const info = await state.doodle.setPointCloudAsync(data, {
+      width: s.width,
+      height: s.height,
+      onProgress: (ev) => {
+        if (!ev) return
+        if (Number.isFinite(ev.fraction)) state.busyProgress = Math.max(0, Math.min(1, ev.fraction))
+        state.busyPhase = phaseText(ev.phase)
+      },
+    })
+    if (!info) return
+    state.categories = state.doodle.getPointCloudCategories()
+    state.selectedCats = state.categories.map((c) => c.index)
     state.cloudCount = n
     state.cloudInfo = { ...info, genMs }
     state.stats = state.doodle.getStats()
-    message.success(`${n.toLocaleString()} 点云已加载 · ${Math.round(info.buildMs + (info.uploadMs || 0))} ms`)
+    state.queryResult = null
+    const mode = info.worker ? "Worker 异步" : "主线程回退"
+    message.success(`${n.toLocaleString()} 点云已加载 · ${mode} · ${Math.round(info.buildMs + (info.uploadMs || 0))} ms`)
   })
+}
+
+function scheduleFilter() {
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = setTimeout(() => {
+    filterTimer = 0
+    applyFilter()
+  }, 140)
+}
+
+function isCatSelected(c) {
+  return state.selectedCats.includes(c.index)
+}
+function toggleCategory(c) {
+  if (!cloudLoaded.value || state.filtering) return
+  const i = state.selectedCats.indexOf(c.index)
+  if (i >= 0) state.selectedCats.splice(i, 1)
+  else state.selectedCats.push(c.index)
+  state.queryResult = null
+  scheduleFilter()
+}
+function selectAllCategories() {
+  if (!cloudLoaded.value) return
+  state.selectedCats = state.categories.map((c) => c.index)
+  state.queryResult = null
+  scheduleFilter()
+}
+
+async function applyFilter() {
+  const d = state.doodle
+  if (!d || !state.cloudCount) return
+  const seq = ++filterSeq
+  state.filtering = true
+  state.filterProgress = 0
+  try {
+    const all = state.categories.length > 0 && state.selectedCats.length === state.categories.length
+    const cats = state.selectedCats.slice()
+    const opts = {
+      onProgress: (ev) => {
+        if (seq !== filterSeq || !ev) return
+        if (Number.isFinite(ev.fraction)) state.filterProgress = Math.max(0, Math.min(1, ev.fraction))
+      },
+    }
+    const info = all ? await d.setPointCloudFilter(null, opts) : await d.setPointCloudFilter({ categories: cats }, opts)
+    if (seq !== filterSeq) return
+    state.stats = d.getStats()
+    if (info) {
+      state.cloudInfo = {
+        ...(state.cloudInfo || {}),
+        worker: info.worker ?? state.cloudInfo?.worker,
+        filter: info.filter,
+        filterBuildMs: info.buildMs,
+        filterCount: info.count,
+      }
+    }
+    state.queryResult = null
+    state.queryError = ""
+  } catch (err) {
+    console.error(err)
+    if (seq === filterSeq) message.error(String(err?.message || err))
+  } finally {
+    if (seq === filterSeq) {
+      state.filtering = false
+      state.filterProgress = 0
+    }
+  }
+}
+
+function runQuery() {
+  const d = state.doodle
+  if (!d || !state.cloudCount) return
+  state.queryBusy = true
+  state.queryError = ""
+  try {
+    const q = { limit: 5, offset: 0 }
+    if (state.categories.length) {
+      q.categories = state.selectedCats.length === state.categories.length ? undefined : state.selectedCats.slice()
+    }
+    if (state.queryVisible) q.worldRect = d.getVisibleWorldRect()
+    if (state.queryWhere === "red") q.where = (p) => p.rgba[0] >= 200
+    else if (state.queryWhere === "bright") q.where = (p) => Math.max(p.rgba[0], p.rgba[1], p.rgba[2]) >= 220
+    else if (state.queryWhere === "left") q.where = (p) => p.x < state.viewer.source.width / 2
+    const res = d.queryPointCloud(q)
+    state.queryResult = res
+    if (!res) state.queryError = "当前没有可查询的点云"
+  } catch (err) {
+    console.error(err)
+    state.queryError = String(err?.message || err)
+    state.queryResult = null
+  } finally {
+    state.queryBusy = false
+  }
+}
+
+function setPathStyle(style) {
+  state.pathStyle = style
+  if (style === "round") state.doodle?.setStrokeStyle({ join: "round", cap: "round", miterLimit: 10 })
+  else state.doodle?.setStrokeStyle({ join: "miter", cap: "butt", miterLimit: 10 })
+  state.stats = state.doodle?.getStats() || state.stats
 }
 
 function setCloudMode(mode) {
@@ -286,6 +470,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
   if (statTimer) clearTimeout(statTimer)
+  if (filterTimer) clearTimeout(filterTimer)
   state.doodle?.destroy()
   state.doodle = null
   try {
@@ -303,14 +488,16 @@ onBeforeUnmount(() => {
         <span class="d2-logo">D2</span>
         <div>
           <b>Doodle 2.0</b>
-          <span class="d2-sub">WebGL2 · 百万点 LOD · DPR 清晰</span>
+          <span class="d2-sub">WebGL2 · Worker 流式 LOD · 筛选/查询 · DPR 清晰</span>
         </div>
       </div>
       <div class="d2-top-stats">
         <span class="d2-chip" :class="{ live: fps >= 55 }">rAF {{ fps }} fps</span>
         <span class="d2-chip">DPR {{ state.dpr }}</span>
         <span class="d2-chip">shapes {{ shapeCount.toLocaleString() }}</span>
-        <span class="d2-chip">cloud {{ pointCount.toLocaleString() }}</span>
+        <span class="d2-chip">
+          cloud {{ pointCount.toLocaleString() }}<template v-if="state.cloudCount && pointCount !== state.cloudCount"> / {{ state.cloudCount.toLocaleString() }}</template>
+        </span>
       </div>
     </header>
 
@@ -374,6 +561,55 @@ onBeforeUnmount(() => {
           <div v-if="state.cloudInfo" class="d2-note">
             首次可交互 {{ Math.round(state.cloudInfo.buildMs + (state.cloudInfo.uploadMs || 0)) }} ms
             · build {{ Math.round(state.cloudInfo.buildMs) }} ms
+            · {{ state.cloudInfo.worker ? 'Worker 异步' : '主线程回退' }}
+          </div>
+          <div v-if="state.categories.length" class="d2-filter">
+            <div class="d2-filter-head">
+              <span class="d2-label" style="margin: 0">类别筛选（颜色调色板）</span>
+              <button class="d2-link" @click="selectAllCategories">全选</button>
+            </div>
+            <div class="d2-cats">
+              <button
+                v-for="c in state.categories"
+                :key="c.index"
+                class="d2-cat"
+                :class="{ active: isCatSelected(c), other: c.other }"
+                :title="`${c.hex} · ${c.count.toLocaleString()} 点`"
+                @click="toggleCategory(c)"
+              >
+                <i :style="{ background: c.color }"></i>
+                <span>{{ c.other ? "其他" : c.hex }}</span>
+                <b>{{ c.count.toLocaleString() }}</b>
+              </button>
+            </div>
+            <div class="d2-note">
+              {{ state.filtering ? `筛选构建 ${Math.round(state.filterProgress * 100)}%…` : `显示 ${pointCount.toLocaleString()} / ${state.cloudCount.toLocaleString()}` }}
+              · 取消类别 → 子集重新聚合 LOD；筛选用 Worker 异步构建
+            </div>
+          </div>
+          <div class="d2-query" :class="{ disabled: !cloudLoaded }">
+            <div class="d2-label" style="margin-top: 2px">属性查询（在 base 点云上）</div>
+            <div class="d2-row d2-gap d2-wrap">
+              <label class="d2-check"><input v-model="state.queryVisible" type="checkbox" /> 仅当前视野</label>
+              <select v-model="state.queryWhere" class="d2-select">
+                <option v-for="(label, key) in queryWhereOptions" :key="key" :value="key">{{ label }}</option>
+              </select>
+              <button class="d2-btn" :disabled="state.queryBusy || !cloudLoaded" @click="runQuery">
+                {{ state.queryBusy ? "查询中…" : "查询" }}
+              </button>
+            </div>
+            <div v-if="state.queryError" class="d2-note d2-err">{{ state.queryError }}</div>
+            <div v-if="state.queryResult" class="d2-query-result">
+              <div>
+                命中 <b>{{ (state.queryResult.total ?? 0).toLocaleString() }}</b> 点
+                · 返回 {{ state.queryResult.count ?? 0 }}
+                · 扫描 {{ (state.queryResult.scanned ?? state.queryResult.checked ?? 0).toLocaleString() }}
+                · {{ Number(state.queryResult.tookMs || 0).toFixed(1) }} ms
+              </div>
+              <div v-for="p in state.queryResult.points" :key="p.index" class="d2-query-row">
+                <i :style="{ background: p.color }"></i>#{{ p.index }} · ({{ Number(p.x).toFixed(0) }}, {{ Number(p.y).toFixed(0) }}) · {{ p.color }}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -386,12 +622,23 @@ onBeforeUnmount(() => {
             <button class="d2-btn" :disabled="!!state.busy" @click="addRects(1000)">1k 矩形</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="addRects(10000)">10k 矩形</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(10000)">10k 混合</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(100000)">100k 矩形</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(100000)">100k 混合</button>
           </div>
-          <div class="d2-note">大量标注请用点云；其余形状与小量点走同一套工具/锚点编辑。</div>
+          <div class="d2-note">
+            大量标注请用点云；其余形状与小量点走同一套工具/锚点编辑。DPR2 下 ≥2 万加权图元（100k）交互时自动降 shape 层 DPR 保 60fps，停手约 180ms 后恢复全 DPR2 静帧。
+          </div>
         </section>
 
         <section class="d2-block">
           <div class="d2-label">视图 / 选择</div>
+          <div class="d2-row d2-between" style="margin: 0 0 6px">
+            <span class="d2-label" style="margin: 0">描边样式</span>
+            <div class="d2-seg" style="flex: 1; margin-left: 8px">
+              <button :class="{ active: state.pathStyle === 'v1' }" @click="setPathStyle('v1')">miter / butt（v1）</button>
+              <button :class="{ active: state.pathStyle === 'round' }" @click="setPathStyle('round')">round / round</button>
+            </div>
+          </div>
           <div class="d2-row d2-gap d2-wrap">
             <button class="d2-btn" @click="rotate(-5)">↺ 5°</button>
             <button class="d2-btn" @click="rotate(5)">↻ 5°</button>
@@ -415,11 +662,19 @@ onBeforeUnmount(() => {
             <span>点云层</span><b>{{ state.stats.point?.kind === 'lod' ? `LOD cell=${state.stats.point.cell}` : state.stats.point?.kind === 'exact' ? 'exact' : '未加载' }}</b>
             <span>提交实例</span><b>{{ (state.stats.point?.instances ?? 0).toLocaleString() }}</b>
             <span>draw calls</span><b>{{ state.stats.point?.drawCalls ?? '—' }} / {{ state.stats.shape?.drawCalls ?? '—' }}</b>
+            <span>DPR shape / base</span>
+            <b>
+              {{ state.stats.shapeDpr ?? '—' }} / {{ state.stats.dpr }}
+              <template v-if="state.stats.shapeDprMode === 'interaction'"> · 交互自适应</template>
+            </b>
             <span>render CPU</span><b>{{ state.stats.lastRender ? state.stats.lastRender.cpuMs.toFixed(2) + ' ms' : '—' }}</b>
             <span>图元 / 路径边</span><b>{{ state.stats.shape?.primitiveInstances ?? '—' }} / {{ state.stats.shape?.pathInstances ?? state.stats.shape?.pathSegments ?? '—' }}</b>
             <span>缩放</span><b>{{ state.stats.camera ? state.stats.camera.scale.toFixed(3) : '—' }} px/px</b>
             <span>形状数</span><b>{{ state.stats.shapeCount.toLocaleString() }}</b>
-            <span>点云数</span><b>{{ state.stats.pointCloudCount.toLocaleString() }}</b>
+            <span>点云数（可见 / 总）</span><b>{{ state.stats.pointCloudCount.toLocaleString() }} / {{ state.cloudCount.toLocaleString() }}</b>
+            <template v-if="state.stats.shape?.primitiveInstancesTotal != null">
+              <span>图元绘制 / 总</span><b>{{ state.stats.shape?.primitiveInstances?.toLocaleString?.() ?? '—' }} / {{ state.stats.shape?.primitiveInstancesTotal?.toLocaleString?.() ?? '—' }}</b>
+            </template>
           </div>
           <div v-else class="d2-note">等待 OSD 打开…</div>
           <div v-if="state.hoverPoint" class="d2-hover">
@@ -434,15 +689,24 @@ onBeforeUnmount(() => {
       <section class="d2-stage">
         <div ref="osdRef" class="d2-osd"></div>
         <div class="d2-hint">
-          滚轮缩放 · 拖拽平移 · 移动工具下拖 shape / 锚点编辑 · 百万点云只读，悬停/点击显示信息
+          滚轮缩放 · 拖拽平移 · shape/锚点编辑 · 只读云类别筛选/属性查询 · 悬停/点击读点
         </div>
-        <div v-if="state.busy" class="d2-busy"><span class="d2-spinner"></span>{{ state.busy }}…</div>
+        <div v-if="state.busy" class="d2-busy">
+          <div class="d2-busy-card">
+            <div class="d2-busy-line">
+              <span class="d2-spinner"></span>{{ state.busy }}…
+              <b v-if="state.busyProgress != null">{{ Math.round(state.busyProgress * 100) }}%</b>
+            </div>
+            <div v-if="state.busyProgress != null" class="d2-progress"><i :style="{ width: Math.round(state.busyProgress * 100) + '%' }"></i></div>
+            <div v-if="state.busyPhase" class="d2-busy-phase">{{ state.busyPhase }}</div>
+          </div>
+        </div>
       </section>
     </main>
 
     <footer class="d2-foot">
-      <span>Doodle 2.0 研究原型 · DPR-aware WebGL2 · 2px 屏幕恒定描边 · 解析 AA · LOD 聚合</span>
-      <span>观察方法：加载 1M → 拖拽平移 / 滚轮缩放；切 Exact 看 1M 全量对比</span>
+      <span>Doodle 2.0 · Worker 分块构建 · 类别筛选/属性查询 · miter/butt（v1）· 自适应交互 DPR · LOD 聚合</span>
+      <span>观察：1M 加载进度条/主线程不卡 → 类别筛选 → 查询 → 100k 混合 DPR2 自适应</span>
     </footer>
   </div>
 </template>
@@ -529,6 +793,37 @@ onBeforeUnmount(() => {
 .d2-slider :deep(.n-slider) { flex: 1; }
 .d2-note { margin-top: 6px; font-size: 10.5px; line-height: 1.5; color: #6e7d90; }
 .d2-switch { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #b4c1d1; }
+.d2-filter { margin-top: 8px; padding-top: 7px; border-top: 1px dashed #1d2938; }
+.d2-filter-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.d2-link { border: 0; background: transparent; color: #7dc7f5; cursor: pointer; font-size: 11px; padding: 0; }
+.d2-link:hover { text-decoration: underline; }
+.d2-cats { display: flex; flex-wrap: wrap; gap: 4px; }
+.d2-cat {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px; border-radius: 5px;
+  border: 1px solid #222e40; background: #111823; color: #7c8ca0; font-size: 10px; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.d2-cat:hover { border-color: #3c5d7b; }
+.d2-cat.active { background: #172b3c; border-color: #3a79a4; color: #d6e9f7; }
+.d2-cat.other { border-style: dashed; }
+.d2-cat i { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; opacity: 0.45; }
+.d2-cat.active i { opacity: 1; }
+.d2-cat b { font-weight: 500; color: #a8b9cb; }
+.d2-query { margin-top: 8px; padding-top: 7px; border-top: 1px dashed #1d2938; }
+.d2-query.disabled { opacity: 0.45; pointer-events: none; }
+.d2-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #a8b7c9; }
+.d2-select {
+  background: #131a25; color: #b8c6d7; border: 1px solid #263245; border-radius: 5px;
+  padding: 3px 4px; font-size: 11px; max-width: 170px;
+}
+.d2-err { color: #ffb0b8; }
+.d2-query-result {
+  margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 10.5px; line-height: 1.55;
+  background: #101b26; border: 1px solid #20364a; color: #9fc2dd; font-variant-numeric: tabular-nums;
+}
+.d2-query-result b { color: #e5f2fd; }
+.d2-query-row { display: flex; align-items: center; gap: 4px; color: #8ca6bd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d2-query-row i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .d2-stats { margin-top: 2px; }
 .d2-statgrid { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; column-gap: 8px; font-size: 11px; color: #8797aa; }
 .d2-statgrid b { color: #d8e3f0; font-weight: 550; text-align: right; font-variant-numeric: tabular-nums; }
@@ -548,6 +843,15 @@ onBeforeUnmount(() => {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
   background: rgba(6, 10, 15, 0.55); z-index: 30; font-size: 13px; color: #d8e9ff;
 }
+.d2-busy-card {
+  min-width: 300px; padding: 14px 18px; border-radius: 10px; background: #0d1620;
+  border: 1px solid #26425a; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.d2-busy-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #d8e9ff; }
+.d2-busy-line b { margin-left: auto; color: #9ad8ff; font-variant-numeric: tabular-nums; }
+.d2-progress { margin-top: 10px; height: 5px; border-radius: 999px; background: #1a2a3b; overflow: hidden; }
+.d2-progress i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #3d9bd6, #8ad6ff); transition: width 0.12s linear; }
+.d2-busy-phase { margin-top: 7px; font-size: 11px; color: #8198b0; }
 .d2-spinner { width: 14px; height: 14px; border: 2px solid #3d607d; border-top-color: #8fd2ff; border-radius: 50%; animation: d2spin 0.8s linear infinite; }
 @keyframes d2spin { to { transform: rotate(360deg); } }
 .d2-foot {

@@ -17,8 +17,14 @@ import { cameraFromOsd, cssToWorld, effectiveDpr, getImageSize, getViewSize } fr
 import { getBounds } from "./bounds.js"
 import { generateAnchors, getHoverAnchor, getHoverShape } from "./geometry.js"
 import { handleMouseDown, handleMouseUp, handleMouseMove } from "./mouse-handler.js"
-import { buildPointCloud } from "./point-cloud.js"
+import {
+  buildPointCloud,
+  filterPointCloud,
+  getPointCloudCategories,
+  queryPointCloud as queryPointCloudData,
+} from "./point-cloud.js"
 import { PointCloudRenderer } from "./point-renderer.js"
+import { PointCloudWorkerClient } from "./point-cloud-worker-client.js"
 import { ShapeRenderer } from "./shape-renderer.js"
 import { EditOverlay } from "./overlay.js"
 
@@ -61,6 +67,22 @@ const DEFAULTS = {
   pointCloudHitRadius: 10,
   /** false = render every point when zoomed in; true = LOD across zooms */
   pointCloudLod: true,
+  /** optional progress callback for async point-cloud build / filter */
+  onPointCloudProgress: null,
+  /** use a module Worker for point-cloud build/filter when available */
+  pointCloudUseWorker: true,
+  /** chunk size for streaming positions/colors into the worker (bytes) */
+  pointCloudWorkerChunkBytes: 1024 * 1024,
+  /** how many filtered datasets to keep for instant filter switching */
+  pointCloudFilterCacheSize: 3,
+  /** adaptive interaction quality for very large editable shape sets */
+  adaptiveShapeDpr: true,
+  /** weighted shape work (shapes + pathEdges/4) above which DPR is adapted */
+  adaptiveShapeDprMinShapes: 20000,
+  /** shape-layer pixel ratio while panning/zooming a very large scene */
+  adaptiveShapeDprValue: 1,
+  /** idle time (ms) before the shape layer is re-rendered at full DPR */
+  shapeSettleMs: 180,
 }
 
 export class Doodle {
@@ -81,6 +103,9 @@ export class Doodle {
   scale = 1
   translate = { x: 0, y: 0 }
   strokeWidth = 2
+  strokeJoin = "miter"
+  strokeCap = "butt"
+  miterLimit = 10
   defaultColor = "#FF0000"
   brushColor = "#FF0000"
   hitRadius = 5
@@ -100,6 +125,19 @@ export class Doodle {
   _renderAgain = false
   _lastRender = null
   _renderErrors = 0
+  shapeDpr = 1
+  _shapeDprMode = "full"
+  _shapeSettleTimer = 0
+  _lastViewportCamKey = ""
+  pointCloudBaseDataset = null
+  pointCloudDataset = null
+  pointCloudFilter = null
+  lastPointCloudProgress = null
+  _pointWorker = null
+  _pointWorkerBase = false
+  _pointLoadToken = 0
+  _pointFilterToken = 0
+  _filterCache = new Map()
 
   constructor(conf) {
     this.conf = { ...this.conf, ...conf }
@@ -156,6 +194,11 @@ export class Doodle {
       strokeWidth: this.strokeWidth,
       pointRadius: this.pointRadius,
     })
+    this.shapeRenderer.setStrokeStyle?.({
+      join: this.strokeJoin,
+      cap: this.strokeCap,
+      miterLimit: this.miterLimit,
+    })
     this.pointRenderer = new PointCloudRenderer(this._pointCanvas, {
       pointSize: this.conf.pointCloudPointSize,
       density: this.conf.pointCloudDensity,
@@ -175,7 +218,32 @@ export class Doodle {
     this._onViewport = () => {
       if (this._destroyed) return
       this._syncSize()
-      this._applyView()
+      const cam = this._applyView()
+      const camKey = cam
+        ? `${cam.m00.toFixed(6)},${cam.m01.toFixed(6)},${cam.m10.toFixed(6)},${cam.m11.toFixed(6)},${cam.tx.toFixed(3)},${cam.ty.toFixed(3)}`
+        : ""
+      const camChanged = camKey !== this._lastViewportCamKey
+      this._lastViewportCamKey = camKey
+      // Interaction-time adaptive quality: huge editable scenes (e.g. 100k
+      // shapes @ DPR2) temporarily render the shape layer at a lower pixel
+      // ratio while the viewport is moving; after a short idle period the shape
+      // layer is re-rendered at the full DPR for crispness.
+      if (this._adaptiveShapeEnabled()) {
+        // Only (re)enter interaction mode when the camera actually changed.
+        // OSD can fire extra update-viewport events (tile decode etc.) with the
+        // same camera; those must not restart the settle timer or flip a settled
+        // full-DPR2 frame back to DPR1.
+        if (camChanged || this._shapeDprMode === "interaction") {
+          const want = this._interactionShapeDpr()
+          if (this._shapeDprMode !== "interaction" || this.shapeDpr !== want) {
+            this._shapeDprMode = "interaction"
+            this._setShapeDpr(want)
+          }
+          if (camChanged || !this._shapeSettleTimer) this._scheduleShapeSettle()
+        }
+      } else if (this._shapeDprMode === "interaction") {
+        this._restoreShapeDpr()
+      }
       // Render synchronously with OSD's update-viewport (same as the point POC)
       // so the overlay moves in the same frame as the tiles. Rendering is cheap
       // (<1ms for 1M LOD; a few ms at most for editable shapes).
@@ -188,6 +256,7 @@ export class Doodle {
         this._renderQueued = 0
         if (this._destroyed) return
         this._resize(true)
+        if (this._adaptiveShapeEnabled() && this._shapeDprMode === "interaction") this._scheduleShapeSettle()
         this.renderNow("resize")
       })
     }
@@ -224,7 +293,7 @@ export class Doodle {
     this.dpr = dpr
     const w = Math.max(1, Math.round(cssW * dpr))
     const h = Math.max(1, Math.round(cssH * dpr))
-    for (const c of [this._pointCanvas, this._shapeCanvas, this._overlayCanvas]) {
+    for (const c of [this._pointCanvas, this._overlayCanvas]) {
       if (!c) continue
       c.style.width = `${cssW}px`
       c.style.height = `${cssH}px`
@@ -233,13 +302,110 @@ export class Doodle {
         c.height = h
       }
     }
-    this.shapeRenderer?.resize(cssW, cssH, dpr)
+    let nextShapeDpr = dpr
+    if (this._shapeDprMode === "interaction" && this._adaptiveShapeEnabled()) {
+      nextShapeDpr = this._interactionShapeDpr()
+    } else {
+      this._shapeDprMode = "full"
+    }
+    if (this._shapeCanvas) {
+      this._shapeCanvas.style.width = `${cssW}px`
+      this._shapeCanvas.style.height = `${cssH}px`
+    }
+    this._setShapeDpr(nextShapeDpr)
     this.pointRenderer?.resize(cssW, cssH, dpr)
     this.overlay?.resize(cssW, cssH, dpr)
     if (changed) {
       this._applyView()
       this._syncHidden(true)
     }
+  }
+
+  // ----- adaptive interaction quality ----------------------------------
+  _adaptiveShapeEnabled() {
+    if (this.conf.adaptiveShapeDpr === false) return false
+    if (!(this.dpr > 1)) return false
+    const pathEdges = this._lastRender?.shapes?.pathInstancesTotal || 0
+    const work = this.shapes.length + pathEdges / 4
+    const min = Number(this.conf.adaptiveShapeDprMinShapes)
+    return work >= (Number.isFinite(min) && min > 0 ? min : 20000)
+  }
+
+  _interactionShapeDpr() {
+    const v = Number(this.conf.adaptiveShapeDprValue)
+    return Math.max(1, Math.min(this.dpr || 1, Number.isFinite(v) && v > 0 ? v : 1))
+  }
+
+  /** Resize only the editable shape canvas/backing store (point/overlay stay full DPR). */
+  _setShapeDpr(value) {
+    const next = Math.max(1, Math.min(this.dpr || 1, Number(value) || 1))
+    const cw = this.cssW || 1
+    const ch = this.cssH || 1
+    const w = Math.max(1, Math.round(cw * next))
+    const h = Math.max(1, Math.round(ch * next))
+    const c = this._shapeCanvas
+    const changed = this.shapeDpr !== next || (c && (c.width !== w || c.height !== h))
+    this.shapeDpr = next
+    if (c) {
+      c.style.width = `${cw}px`
+      c.style.height = `${ch}px`
+      if (c.width !== w) c.width = w
+      if (c.height !== h) c.height = h
+    }
+    this.shapeRenderer?.resize(cw, ch, next)
+    return changed
+  }
+
+  _restoreShapeDpr() {
+    if (this._shapeSettleTimer) {
+      clearTimeout(this._shapeSettleTimer)
+      this._shapeSettleTimer = 0
+    }
+    this._pointLoadToken++
+    this._pointFilterToken++
+    this._filterCache.clear()
+    try {
+      this._pointWorker?.dispose?.()
+    } catch {
+      /* ignore */
+    }
+    this._pointWorker = null
+    const was = this._shapeDprMode
+    this._shapeDprMode = "full"
+    const changed = this._setShapeDpr(this.dpr)
+    return changed || was !== "full"
+  }
+
+  _scheduleShapeSettle() {
+    if (this._shapeSettleTimer) clearTimeout(this._shapeSettleTimer)
+    const ms = Math.max(30, Number(this.conf.shapeSettleMs) || 180)
+    this._shapeSettleTimer = setTimeout(() => {
+      this._shapeSettleTimer = 0
+      if (this._destroyed || this._shapeDprMode !== "interaction") return
+      this._shapeDprMode = "full"
+      this._setShapeDpr(this.dpr)
+      this._applyView()
+      this.renderNow("shape-settle")
+    }, ms)
+  }
+
+  _refreshAdaptiveForDataChange() {
+    if (this._adaptiveShapeEnabled()) {
+      if (this._shapeDprMode !== "interaction") {
+        this._shapeDprMode = "interaction"
+        this._setShapeDpr(this._interactionShapeDpr())
+      }
+      this._scheduleShapeSettle()
+    } else if (this._shapeDprMode === "interaction") {
+      this._restoreShapeDpr()
+    }
+  }
+
+  /** Enable/disable adaptive interaction DPR for very large editable scenes. */
+  setAdaptiveShapeDpr(enabled) {
+    this.conf.adaptiveShapeDpr = !!enabled
+    this._refreshAdaptiveForDataChange()
+    this.requestRender()
   }
 
   _applyView() {
@@ -289,6 +455,9 @@ export class Doodle {
           strokeWidth: this.strokeWidth,
           pointRadius: this.pointRadius,
           anchorRadius: this.anchorRadius,
+          strokeJoin: this.strokeJoin,
+          strokeCap: this.strokeCap,
+          miterLimit: this.miterLimit,
           defaultColor: this.defaultColor,
           brushColor: this.brushColor,
           cloudHover: this.hoverCloudPoint,
@@ -304,6 +473,8 @@ export class Doodle {
         shapes: shapeStats,
         points: pointStats,
         dpr: this.dpr,
+        shapeDpr: this.shapeDpr,
+        adaptiveShapeDpr: this._shapeDprMode === "interaction",
         cssW: this.cssW,
         cssH: this.cssH,
         scale: this.scale,
@@ -381,6 +552,7 @@ export class Doodle {
     }
     this.shapeRenderer.addShapes(prepared)
     for (const shape of prepared) this._applyHiddenTo(shape.id)
+    this._refreshAdaptiveForDataChange()
     this.requestRender()
   }
 
@@ -412,6 +584,7 @@ export class Doodle {
     if (this._hiddenId != null && ids.has(this._hiddenId)) this._hiddenId = null
     generateAnchors(this)
     this._syncHidden(true)
+    this._refreshAdaptiveForDataChange()
     this.requestRender()
   }
 
@@ -493,6 +666,7 @@ export class Doodle {
     this._hiddenId = null
     this.shapeRenderer?.clear()
     this._updateCloudHover(true)
+    this._refreshAdaptiveForDataChange()
     this.requestRender()
   }
 
@@ -511,57 +685,351 @@ export class Doodle {
     this.bounds.clear()
     this._hiddenId = null
     this.shapeRenderer?.clear()
+    this._refreshAdaptiveForDataChange()
     this.requestRender()
   }
 
   // ======================================================================
   // read-only point cloud (bulk API)
   // ======================================================================
-  setPointCloud(input, options = {}) {
-    if (input == null) return this.clearPointCloud()
+  _pointBuildOpts(options = {}) {
+    const { onProgress, signal, buildOptions, worker, workerFactory, ...rest } = options || {}
     const { width, height } = getImageSize(this.viewer)
-    const t0 = performance.now()
-    const dataset = buildPointCloud(input, {
+    return {
       width,
       height,
       ...(this.conf.pointCloudBuildOptions || {}),
-      ...options,
-    })
-    const buildMs = performance.now() - t0
-    const upload = this.pointRenderer.setDataset(dataset)
-    this.pointCloudDataset = dataset
-    this._pointCloudInfo = {
-      count: dataset?.n ?? dataset?.count ?? 0,
-      buildMs,
-      uploadMs: typeof upload === "number" ? upload : upload?.uploadMs ?? null,
-      bounds: dataset?.bounds ?? null,
-      pointSize: this.conf.pointCloudPointSize,
+      ...(buildOptions || {}),
+      ...rest,
     }
+  }
+
+  _pointProgressReporter(kind, token, userCb) {
+    return (ev) => {
+      if (!ev) return
+      if (kind === "build" && token !== this._pointLoadToken) return
+      if (kind === "filter" && token !== this._pointFilterToken) return
+      const e = { kind, ...ev }
+      this.lastPointCloudProgress = e
+      try {
+        userCb?.(e)
+      } catch (err) {
+        console.warn("[Doodle2] onProgress callback threw", err)
+      }
+      try {
+        this.conf.onPointCloudProgress?.(e)
+      } catch (err) {
+        console.warn("[Doodle2] onPointCloudProgress callback threw", err)
+      }
+    }
+  }
+
+  _getPointWorker() {
+    if (this.conf.pointCloudUseWorker === false) return null
+    if (this._pointWorker) return this._pointWorker
+    if (typeof Worker === "undefined") return null
+    try {
+      const Ctor = this.conf.pointCloudWorkerClient || PointCloudWorkerClient
+      this._pointWorker = new Ctor({
+        workerFactory: this.conf.pointCloudWorkerFactory,
+        chunkBytes: this.conf.pointCloudWorkerChunkBytes,
+      })
+      return this._pointWorker
+    } catch (err) {
+      console.warn("[Doodle2] point-cloud Worker unavailable; using main-thread build", err)
+      this._pointWorker = null
+      return null
+    }
+  }
+
+  _clearPointWorkerBase() {
+    try {
+      const p = this._pointWorker?.clear?.()
+      if (p && typeof p.catch === "function") p.catch(() => {})
+    } catch {
+      /* ignore */
+    }
+  }
+
+  _applyPointDataset(dataset, meta = {}) {
+    const upload = this.pointRenderer.setDataset(dataset)
+    const uploadMs = typeof upload === "number" ? upload : upload?.uploadMs ?? null
+    this.pointCloudDataset = dataset
+    const hadHover = this.hoverCloudPoint != null
     this._cloudHoverKey = -2
     this.hoverCloudPoint = null
+    if (hadHover) {
+      try {
+        this.conf.onPointHover?.(null)
+      } catch {
+        /* ignore */
+      }
+    }
+    const total = meta.total ?? this.pointCloudBaseDataset?.n ?? dataset?.n ?? 0
+    this._pointCloudInfo = {
+      count: dataset?.n ?? dataset?.count ?? 0,
+      total,
+      baseCount: this.pointCloudBaseDataset?.n ?? 0,
+      buildMs: meta.buildMs ?? null,
+      uploadMs,
+      bounds: dataset?.bounds ?? null,
+      pointSize: this.conf.pointCloudPointSize,
+      worker: !!meta.worker,
+      filter: this.pointCloudFilter
+        ? { categories: this.pointCloudFilter.categories.slice(), count: this.pointCloudFilter.count }
+        : null,
+    }
     this.requestRender()
     return this._pointCloudInfo
   }
 
-  /** Alias with a more explicit name. */
+  /** Synchronous point-cloud build (legacy/small data). Blocks the main thread ~0.3s for 1M. */
+  setPointCloud(input, options = {}) {
+    if (input == null) return this.clearPointCloud()
+    const token = ++this._pointLoadToken
+    this._pointFilterToken++
+    const progress = this._pointProgressReporter("build", token, options.onProgress)
+    const buildOpts = this._pointBuildOpts(options)
+    buildOpts.onProgress = progress
+    progress({ phase: "prepare", fraction: 0 })
+    const t0 = performance.now()
+    const dataset = buildPointCloud(input, buildOpts)
+    const buildMs = performance.now() - t0
+    if (token !== this._pointLoadToken) return null
+    this._pointWorkerBase = false
+    this._clearPointWorkerBase()
+    this.pointCloudBaseDataset = dataset
+    this.pointCloudFilter = null
+    this._filterCache.clear()
+    const info = this._applyPointDataset(dataset, { buildMs, worker: false, total: dataset?.n ?? 0 })
+    progress({ phase: "done", fraction: 1 })
+    return info
+  }
+
+  /**
+   * Async point-cloud build via module Worker + chunked input transfer. Keeps
+   * the main thread responsive (~300ms build happens off-thread) and reports
+   * progress 0..1. Falls back to the synchronous build when Worker is disabled.
+   */
+  async setPointCloudAsync(input, options = {}) {
+    if (input == null) return this.clearPointCloud()
+    const token = ++this._pointLoadToken
+    this._pointFilterToken++
+    const progress = this._pointProgressReporter("build", token, options.onProgress)
+    const buildOpts = this._pointBuildOpts(options)
+    progress({ phase: "prepare", fraction: 0 })
+    const t0 = performance.now()
+    let dataset = null
+    let workerUsed = false
+    const client = this._getPointWorker()
+    const workerAvailable = !!client && (typeof client._usableWorker !== "function" || client._usableWorker())
+    if (workerAvailable) {
+      try {
+        dataset = await client.build(input, buildOpts, { onProgress: progress, signal: options.signal })
+        workerUsed = true
+      } catch (err) {
+        if (token !== this._pointLoadToken) return null
+        console.warn("[Doodle2] Worker point-cloud build failed; falling back to main thread", err)
+        dataset = null
+      }
+    }
+    if (!dataset) {
+      if (token !== this._pointLoadToken) return null
+      progress({ phase: "build", fraction: 0.12 })
+      buildOpts.onProgress = (ev) => {
+        const f = Number(ev?.fraction)
+        progress({ ...(ev || {}), fraction: 0.12 + 0.88 * (Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 0) })
+      }
+      dataset = buildPointCloud(input, buildOpts)
+    }
+    if (token !== this._pointLoadToken) return null
+    const buildMs = performance.now() - t0
+    this._pointWorkerBase = workerUsed
+    if (!workerUsed) this._clearPointWorkerBase()
+    this.pointCloudBaseDataset = dataset
+    this.pointCloudFilter = null
+    this._filterCache.clear()
+    const info = this._applyPointDataset(dataset, { buildMs, worker: workerUsed, total: dataset?.n ?? 0 })
+    progress({ phase: "done", fraction: 1 })
+    return info
+  }
+
+  /** Alias with a more explicit name (synchronous). */
   loadPointCloud(input, options = {}) {
     return this.setPointCloud(input, options)
   }
 
+  loadPointCloudAsync(input, options = {}) {
+    return this.setPointCloudAsync(input, options)
+  }
+
   clearPointCloud() {
-    this.pointRenderer?.clear()
+    this._pointLoadToken++
+    this._pointFilterToken++
+    this._filterCache.clear()
+    this._pointWorkerBase = false
+    this.pointCloudBaseDataset = null
     this.pointCloudDataset = null
+    this.pointCloudFilter = null
+    this._clearPointWorkerBase()
+    this.pointRenderer?.clear()
     this._pointCloudInfo = null
     this.hoverCloudPoint = null
     this._cloudHoverKey = -2
+    this.lastPointCloudProgress = null
     this.requestRender()
   }
 
   getPointCloudInfo() {
     return {
       ...(this._pointCloudInfo || null),
+      baseCount: this.pointCloudBaseDataset?.n ?? 0,
+      filter: this.getPointCloudFilter(),
       state: this.pointRenderer?.getState?.() ?? null,
     }
+  }
+
+  /** Palette bins of the base tree: [{index, color, hex, count, key, other?}]; index maps to exact.cats. */
+  getPointCloudCategories() {
+    const ds = this.pointCloudBaseDataset || this.pointCloudDataset
+    if (!ds) return []
+    try {
+      return getPointCloudCategories(ds)
+    } catch {
+      return []
+    }
+  }
+
+  getPointCloudFilter() {
+    if (!this.pointCloudFilter) return null
+    return {
+      categories: this.pointCloudFilter.categories.slice(),
+      count: this.pointCloudFilter.count,
+      total: this.pointCloudBaseDataset?.n ?? this.pointCloudFilter.count,
+    }
+  }
+
+  _resolvePointCategories(raw) {
+    const all = this.getPointCloudCategories()
+    if (!all.length) return []
+    if (raw == null) return null
+    const arr = typeof raw === "number" || typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : raw && Array.isArray(raw.categories) ? raw.categories : null
+    if (arr == null) return null
+    if (arr.length === 0) return []
+    const byIndex = new Set(all.map((c) => c.index))
+    const byHex = new Map()
+    for (const c of all) {
+      if (c.hex) byHex.set(String(c.hex).toLowerCase(), c.index)
+      if (c.color && typeof c.color === "string") byHex.set(c.color.toLowerCase(), c.index)
+    }
+    const out = new Set()
+    for (const v of arr) {
+      if (typeof v === "number" && byIndex.has(v)) out.add(v)
+      else if (typeof v === "string") {
+        const i = byHex.get(v.toLowerCase())
+        if (i != null) out.add(i)
+      } else if (v && typeof v === "object") {
+        if (typeof v.index === "number" && byIndex.has(v.index)) out.add(v.index)
+        else if (v.hex != null) {
+          const i = byHex.get(String(v.hex).toLowerCase())
+          if (i != null) out.add(i)
+        }
+      }
+    }
+    if (out.size >= all.length) return null
+    return [...out].sort((a, b) => a - b)
+  }
+
+  /**
+   * Filter the visible point cloud to a category subset (palette bin indices or
+   * hex strings; null = all, [] = none). Builds the filtered LOD dataset in the
+   * Worker when available (chunked/async) and caches recent selections.
+   * Resolves to the active point-cloud info.
+   */
+  async setPointCloudFilter(filter = null, options = {}) {
+    const base = this.pointCloudBaseDataset
+    if (!base) return null
+    const rawCats = filter == null ? null : Array.isArray(filter) ? filter : (filter.categories ?? null)
+    const selected = this._resolvePointCategories(rawCats)
+    const token = ++this._pointFilterToken
+    const progress = this._pointProgressReporter("filter", token, options.onProgress)
+    const all = selected === null
+    if (all) {
+      if (!this.pointCloudFilter && this.pointCloudDataset === base) return this.getPointCloudInfo()
+      this.pointCloudFilter = null
+      progress({ phase: "filter-prepare", fraction: 0 })
+      const info = this._applyPointDataset(base, {
+        buildMs: this._pointCloudInfo?.buildMs ?? null,
+        worker: this._pointWorkerBase,
+        total: base.n,
+      })
+      progress({ phase: "done", fraction: 1 })
+      return info
+    }
+    const cats = selected.slice().sort((a, b) => a - b)
+    const key = cats.length ? cats.join(",") : "empty"
+    if (this.pointCloudFilter && this.pointCloudFilter.key === key && this.pointCloudDataset) return this.getPointCloudInfo()
+    if (this._filterCache.has(key)) {
+      const cached = this._filterCache.get(key)
+      progress({ phase: "filter-prepare", fraction: 0 })
+      this.pointCloudFilter = { key, categories: cats, count: cached.n }
+      const info = this._applyPointDataset(cached, { worker: this._pointWorkerBase, total: base.n })
+      progress({ phase: "done", fraction: 1 })
+      return info
+    }
+    progress({ phase: "filter-prepare", fraction: 0 })
+    const t0 = performance.now()
+    let dataset = null
+    let workerUsed = false
+    const client = this._pointWorkerBase ? this._pointWorker : null
+    const workerAvailable = !!client && (typeof client._usableWorker !== "function" || client._usableWorker())
+    if (workerAvailable) {
+      try {
+        dataset = await client.filter({ categories: cats }, { onProgress: progress, signal: options.signal })
+        workerUsed = true
+      } catch (err) {
+        if (token !== this._pointFilterToken) return null
+        console.warn("[Doodle2] Worker point-cloud filter failed; falling back to main thread", err)
+        dataset = null
+      }
+    }
+    if (!dataset) {
+      if (token !== this._pointFilterToken) return null
+      dataset = filterPointCloud(base, cats, { onProgress: progress })
+      workerUsed = false
+    }
+    if (token !== this._pointFilterToken) return null
+    const buildMs = performance.now() - t0
+    this._filterCache.set(key, dataset)
+    const maxCache = Math.max(1, Math.floor(Number(this.conf.pointCloudFilterCacheSize) || 3))
+    while (this._filterCache.size > maxCache) {
+      const first = this._filterCache.keys().next().value
+      if (first === key) break
+      this._filterCache.delete(first)
+    }
+    this.pointCloudFilter = { key, categories: cats, count: dataset.n }
+    const info = this._applyPointDataset(dataset, { buildMs, worker: workerUsed, total: base.n })
+    progress({ phase: "done", fraction: 1 })
+    return info
+  }
+
+  clearPointCloudFilter() {
+    return this.setPointCloudFilter(null)
+  }
+
+  /**
+   * Exact-layer attribute query on the base point cloud (or the currently
+   * filtered/visible dataset when `visibleOnly: true`). See point-cloud.js
+   * queryPointCloud for the full result shape: {count (page), total (matches),
+   * points, categories, tookMs,...}. `where(pointInfo)` can test arbitrary
+   * properties (x, y, r/g/b/a, category, sourceIndex,...).
+   */
+  queryPointCloud(query = {}) {
+    const { visibleOnly = false, ...rest } = query || {}
+    const ds = visibleOnly ? this.pointCloudDataset : this.pointCloudBaseDataset || this.pointCloudDataset
+    if (!ds) return null
+    if (rest.categories !== undefined) rest.categories = this._resolvePointCategories(rest.categories)
+    return queryPointCloudData(ds, rest)
   }
 
   setPointCloudMode(mode) {
@@ -769,6 +1237,26 @@ export class Doodle {
     this.requestRender()
   }
 
+  /**
+   * Committed/path stroke style. Default {join:'miter', cap:'butt'} matches
+   * v1/Pixi. `join` may be 'miter' | 'bevel' | 'round'; `cap` 'butt' | 'round'.
+   * Temp/hover previews in the Canvas2D overlay follow the same style.
+   */
+  setStrokeStyle(style = {}) {
+    const join = style.join === "round" || style.join === "bevel" ? style.join : style.join === "miter" ? "miter" : this.strokeJoin
+    const cap = style.cap === "round" ? "round" : style.cap === "butt" ? "butt" : this.strokeCap
+    const limitRaw = Number(style.miterLimit)
+    this.strokeJoin = join
+    this.strokeCap = cap
+    this.miterLimit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : this.miterLimit
+    this.shapeRenderer?.setStrokeStyle?.({ join, cap, miterLimit: this.miterLimit })
+    this.requestRender()
+  }
+
+  getStrokeStyle() {
+    return { join: this.strokeJoin, cap: this.strokeCap, miterLimit: this.miterLimit }
+  }
+
   setPointRadius(px) {
     this.pointRadius = px
     this.shapeRenderer?.setPointRadius?.(px)
@@ -787,6 +1275,32 @@ export class Doodle {
     const viewer = this.viewer
     const cw = viewer.viewport.getContainerSize().x
     return (viewer.viewport.getHomeZoom() * cw) / viewer.world.getContentFactor()
+  }
+
+  /** World/image-pixel AABB of the currently visible CSS viewport (+ optional CSS padding). */
+  getVisibleWorldRect(paddingCss = 0) {
+    const cam = this.camera || this._applyView()
+    if (!cam) return null
+    const pad = Number.isFinite(Number(paddingCss)) ? Number(paddingCss) : 0
+    const w = this.cssW || 1280
+    const h = this.cssH || 800
+    const corners = [
+      cssToWorld(cam, -pad, -pad),
+      cssToWorld(cam, w + pad, -pad),
+      cssToWorld(cam, w + pad, h + pad),
+      cssToWorld(cam, -pad, h + pad),
+    ]
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const p of corners) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
   }
 
   correctionTempShapeBounds = (shape) => {
@@ -830,11 +1344,17 @@ export class Doodle {
     return {
       shapeCount: this.shapes.length,
       pointCloudCount: this._pointCloudInfo?.count ?? 0,
+      pointCloudBaseCount: this.pointCloudBaseDataset?.n ?? 0,
+      pointCloudFilter: this.getPointCloudFilter(),
+      pointWorker: !!this._pointWorker && this._pointWorkerBase,
       pointCloudInfo: this._pointCloudInfo,
       shape: this.shapeRenderer?.getStats?.() ?? null,
       point: this.pointRenderer?.getState?.() ?? null,
       lastRender: this._lastRender,
       dpr: this.dpr,
+      shapeDpr: this.shapeDpr,
+      adaptiveShapeDpr: this.conf.adaptiveShapeDpr !== false,
+      shapeDprMode: this._shapeDprMode,
       css: { w: this.cssW, h: this.cssH },
       camera: this.camera
         ? {
@@ -865,6 +1385,10 @@ export class Doodle {
   destroy() {
     if (this._destroyed) return
     this._destroyed = true
+    if (this._shapeSettleTimer) {
+      clearTimeout(this._shapeSettleTimer)
+      this._shapeSettleTimer = 0
+    }
     if (this._renderQueued) cancelAnimationFrame(this._renderQueued)
     this._renderQueued = 0
     this._removeMouseTracker()

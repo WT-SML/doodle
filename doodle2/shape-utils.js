@@ -11,16 +11,27 @@
 //   polygon / closed_path / path: pos = [x0, y0, x1, y1, ...] (flat)
 //
 // `id` may be a number or a string.  Camera objects are the ones returned by
-// doodle2/camera.js (cameraFromOsd): css = M * world + t, a similarity
-// transform (uniform scale + rotation + optional mirror) in OSD.
+// cameraFromOsd (doodle2/camera.js): css = M * world + t.  In 2.0 this is a
+// general 2x2 affine matrix (shear / non-uniform scale / flip / rotation all
+// supported); the renderer handles the full matrix.
 //
-// The renderer stores primitives in compact instance attributes:
-//   aP0   vec4  pos (v1 semantics; rect gets normalised x,y,w,h)
-//   aInfo vec2  (kind, hidden)
-//   aColor vec4 normalized RGBA (UNSIGNED_BYTE)
-// and path edges as capsule instances:
-//   aSeg   vec4  world x0,y0,x1,y1
-//   aColor vec4  normalized RGBA
+// Primitive GPU layout (24 bytes / instance):
+//   pos  Float32Array ×4   v1 pos (rect gets normalised x,y,w,h)
+//   aux  Uint8Array  ×8    [kind, hidden, 0, 0, r, g, b, a]  (RGBA normalized)
+// Path GPU layout (30 bytes / instance):
+//   pos  Float32Array ×4   edge: a.xy,b.zw | join: prev.xy,cur.zw | disk: c.xy
+//   next Float32Array ×2   join: next.xy
+//   info Uint8Array  ×2    [kind, hidden]
+//   color Uint8Array ×4    r,g,b,a
+//
+// Path instance kinds: 0 = butt-end edge rectangle, 1 = round capsule edge,
+// 2 = disk (round join / round cap), 3 = miter-or-bevel join polygon.
+//
+// Stroke style (v1-aligned defaults): join 'miter', cap 'butt', miterLimit 10.
+//   * polygon / closed_path: all vertices are joins (incl. the closing vertex).
+//   * path: interior vertices are joins; open ends use cap (butt | round).
+//   * line / arrow_line: cap applies to the shaft/wing ends; join applies to
+//     the arrow-head tip (v1 draws the head as a 3-point polyline).
 
 import { colorToRgba } from "./color.js"
 
@@ -36,23 +47,41 @@ export const KIND = Object.freeze({
 export const PRIMITIVE_TYPES = Object.freeze(["rect", "circle", "ellipse", "line", "arrow_line", "point"])
 export const PATH_TYPES = Object.freeze(["polygon", "closed_path", "path"])
 
-export const PRIM_GEOM_FLOATS = 6 // x0,y0,x1,y1,kind,hidden
-export const PRIM_GEOM_BYTES = PRIM_GEOM_FLOATS * 4 // 24
-export const PRIM_COLOR_BYTES = 4
-export const PRIM_INSTANCE_BYTES = PRIM_GEOM_BYTES + PRIM_COLOR_BYTES // 28
-export const PATH_SEG_FLOATS = 4
-export const PATH_SEG_BYTES = PATH_SEG_FLOATS * 4 // 16
+export const PRIM_POS_FLOATS = 4
+export const PRIM_AUX_BYTES = 8 // [kind, hidden, 0, 0, r, g, b, a]
+export const PRIM_INSTANCE_BYTES = PRIM_POS_FLOATS * 4 + PRIM_AUX_BYTES // 24
+
+export const PATH_POS_FLOATS = 4 // 16 B
+export const PATH_NEXT_FLOATS = 2 // 8 B
+export const PATH_INFO_BYTES = 2 // kind, hidden
 export const PATH_COLOR_BYTES = 4
-export const PATH_INSTANCE_BYTES = PATH_SEG_BYTES + PATH_COLOR_BYTES // 20
+export const PATH_INSTANCE_BYTES = 16 + 8 + 2 + 4 // 30
+
+/** Path shader kinds. */
+export const PATH_KIND = Object.freeze({
+  edge: 0, // butt-end rectangle
+  capsule: 1, // round-ended edge (round join + round cap optimisation)
+  disk: 2, // round join / round cap
+  join: 3, // miter (or bevel) join polygon, VS decides using miterLimit
+})
 
 /** Arrow head geometry matching v1's generateArrowPath: axial 8.66 CSS px, half 5 CSS px. */
 export const ARROW_HEAD_AXIAL = 8.66
 export const ARROW_HEAD_HALF = 5.0
+export const ARROW_HEAD_REACH = Math.hypot(ARROW_HEAD_AXIAL, ARROW_HEAD_HALF) // 10.0
 
-/** Extra CSS px added around stroke quads beyond halfStroke for the AA ramp (max 1 CSS px at DPR1). */
-export const AA_PAD = 1.25
+/**
+ * Extra CSS px added around stroke quads beyond halfStroke for the AA ramp.
+ * The analytic ramp only reaches hs + 0.5 CSS px at DPR1 (0.25 at DPR2), so a
+ * 0.75 pad leaves a safe margin while keeping the instanced quads tight.
+ */
+export const AA_PAD = 0.75
 
 export const DEFAULT_COLOR = "#FF0000"
+
+export const DEFAULT_STROKE_STYLE = Object.freeze({ join: "miter", cap: "butt", miterLimit: 10 })
+export const STROKE_JOINS = Object.freeze(["miter", "bevel", "round"])
+export const STROKE_CAPS = Object.freeze(["butt", "round"])
 
 export function keyOf(id) {
   // String() tolerates numeric ids / numeric strings coming from different 2.0
@@ -78,9 +107,31 @@ function finite(v) {
 }
 
 /**
+ * Normalise a partial stroke style against a base.  Invalid join/cap values
+ * are ignored (base value kept).  miterLimit is clamped to >= 1 (same as the
+ * Canvas2D overlay); NaN / non-numeric values are ignored.
+ */
+export function normalizeStrokeStyle(input, base = DEFAULT_STROKE_STYLE) {
+  const out = { join: base.join, cap: base.cap, miterLimit: base.miterLimit }
+  if (input && typeof input === "object") {
+    if (STROKE_JOINS.includes(input.join)) out.join = input.join
+    if (STROKE_CAPS.includes(input.cap)) out.cap = input.cap
+    if (input.miterLimit !== undefined) {
+      const v = Number(input.miterLimit)
+      if (Number.isFinite(v)) out.miterLimit = Math.max(1, v)
+    }
+  }
+  return out
+}
+
+export function styleEquals(a, b) {
+  return a.join === b.join && a.cap === b.cap && a.miterLimit === b.miterLimit
+}
+
+/**
  * Build the GPU instance payload for a primitive shape.
  * Returns null when the shape is not a valid primitive (bad type/pos).
- * `hidden` is written into aInfo.y (vertex shader collapses hidden quads).
+ * `hidden` is written into aux[1] (the vertex shader collapses hidden quads).
  */
 export function shapeToPrimitive(shape, { hidden = false, defaultColor = DEFAULT_COLOR } = {}) {
   if (!shape || !isPrimitiveType(shape.type)) return null
@@ -149,7 +200,7 @@ export function shapeToPrimitive(shape, { hidden = false, defaultColor = DEFAULT
   const color = colorToRgba(shape.color === undefined || shape.color === null ? defaultColor : shape.color, colorToRgba(defaultColor))
   return {
     kind,
-    geom: [a, b, c, d, kind, hidden ? 1 : 0],
+    pos: [a, b, c, d],
     color: [color[0], color[1], color[2], color[3]],
   }
 }
@@ -188,40 +239,120 @@ export function extractPath(shape) {
   return { pts, n, closed, edgeCount: closed ? n : n - 1, bbox: [minX, minY, maxX, maxY] }
 }
 
+/** Logical edge count (n for closed shapes, n-1 for open paths). */
 export function pathEdgeCount(type, n) {
   if (!isPathType(type) || n < 2) return 0
   return isPathClosed(type) ? n : n - 1
 }
 
 /**
- * Write one path's capsule segments into flat instance arrays.
- * endpoints: Float32Array, 4 floats per edge.  colors: Uint8Array, 4 bytes/edge.
- * Returns the number of edges written.
+ * Upper bound on GPU path instances emitted for one shape under a stroke style
+ * (straight joins are skipped during build, so the actual count can be lower).
  */
-export function writePathEdges(pts, n, closed, endpoints, colors, edgeStart, rgba) {
-  const count = closed ? n : n - 1
-  if (n < 2 || count <= 0) return 0
+export function pathInstanceCount(n, closed, style = DEFAULT_STROKE_STYLE) {
+  if (n < 2) return 0
+  if (style.join === "round" && style.cap === "round") return closed ? n : n - 1
+  let c = closed ? n : n - 1 // edge rectangles
+  c += closed ? n : Math.max(0, n - 2) // miter / bevel / round joins at vertices
+  if (!closed && style.cap === "round") c += 2 // round end caps (disks)
+  return c
+}
+
+/**
+ * Write one path's GPU instances into the flat arrays.
+ * `out` = { pos: Float32Array, next: Float32Array, info: Uint8Array, color: Uint8Array }
+ * `offset` is the starting instance index.  Returns the number of instances written.
+ */
+export function writePathShape(pts, n, closed, rgba, style, hidden, out, offset) {
+  if (n < 2) return 0
+  const join = style.join
+  const cap = style.cap
   const r = rgba[0]
   const g = rgba[1]
   const b = rgba[2]
   const a = rgba[3]
-  for (let k = 0; k < count; k++) {
-    const j = k + 1 === n ? 0 : k + 1
-    const o = (edgeStart + k) * 4
-    endpoints[o] = pts[k * 2]
-    endpoints[o + 1] = pts[k * 2 + 1]
-    endpoints[o + 2] = pts[j * 2]
-    endpoints[o + 3] = pts[j * 2 + 1]
-    colors[o] = r
-    colors[o + 1] = g
-    colors[o + 2] = b
-    colors[o + 3] = a
+  const hid = hidden ? 1 : 0
+  const { pos, next, info, color } = out
+  let o = offset
+
+  const emit = (kind, x0, y0, x1, y1, x2, y2) => {
+    const p = o * 4
+    pos[p] = x0
+    pos[p + 1] = y0
+    pos[p + 2] = x1
+    pos[p + 3] = y1
+    const q = o * 2
+    next[q] = x2
+    next[q + 1] = y2
+    info[q] = kind
+    info[q + 1] = hid
+    const c = o * 4
+    color[c] = r
+    color[c + 1] = g
+    color[c + 2] = b
+    color[c + 3] = a
+    o++
   }
-  return count
+
+  // Round join + round cap: union of per-edge capsules is exact (legacy fast path).
+  if (join === "round" && cap === "round") {
+    const edges = closed ? n : n - 1
+    for (let i = 0; i < edges; i++) {
+      const j = i + 1 === n ? 0 : i + 1
+      emit(PATH_KIND.capsule, pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1], 0, 0)
+    }
+    return o - offset
+  }
+
+  // 1) butt-end edge rectangles
+  const edges = closed ? n : n - 1
+  for (let i = 0; i < edges; i++) {
+    const j = i + 1 === n ? 0 : i + 1
+    emit(PATH_KIND.edge, pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1], 0, 0)
+  }
+
+  // 2) joins at vertices (all vertices for closed; interior only for open)
+  const joinStart = closed ? 0 : 1
+  const joinEnd = closed ? n : n - 1 // exclusive
+  for (let i = joinStart; i < joinEnd; i++) {
+    const ip = i === 0 ? n - 1 : i - 1
+    const inx = i + 1 === n ? 0 : i + 1
+    const px = pts[ip * 2]
+    const py = pts[ip * 2 + 1]
+    const cx = pts[i * 2]
+    const cy = pts[i * 2 + 1]
+    const nx = pts[inx * 2]
+    const ny = pts[inx * 2 + 1]
+    const d1x = cx - px
+    const d1y = cy - py
+    const d2x = nx - cx
+    const d2y = ny - cy
+    const l1 = Math.hypot(d1x, d1y)
+    const l2 = Math.hypot(d2x, d2y)
+    if (l1 < 1e-6 || l2 < 1e-6) continue
+    const cross = d1x * d2y - d1y * d2x
+    const dot = d1x * d2x + d1y * d2y
+    // Nearly straight (turn < ~1.7°): butt ends meet within ~hs*tan(turn/2) <
+    // 0.03 CSS px; skip the sliver so dense smooth paths do not pay for joins.
+    if (Math.abs(cross) <= 0.03 * l1 * l2 && dot > 0) continue
+    if (join === "round") {
+      emit(PATH_KIND.disk, cx, cy, 0, 0, 0, 0)
+    } else {
+      emit(PATH_KIND.join, px, py, cx, cy, nx, ny)
+    }
+  }
+
+  // 3) round caps on open ends (disks); butt caps need nothing
+  if (!closed && cap === "round") {
+    emit(PATH_KIND.disk, pts[0], pts[1], 0, 0, 0, 0)
+    emit(PATH_KIND.disk, pts[(n - 1) * 2], pts[(n - 1) * 2 + 1], 0, 0, 0, 0)
+  }
+
+  return o - offset
 }
 
 // ---------------------------------------------------------------------------
-// Camera helpers (world image px -> CSS px; affine, OSD is a similarity)
+// Camera helpers (world image px -> CSS px; general 2x2 affine + translation)
 // ---------------------------------------------------------------------------
 
 function num(v, d) {
@@ -232,11 +363,10 @@ function num(v, d) {
  * Normalise an affine camera ({m00,m01,m10,m11,tx,ty}, as from cameraFromOsd).
  * css.x = m00*x + m01*y + tx ; css.y = m10*x + m11*y + ty.
  *
- * sx / sy are the lengths of the world x / y axis images in CSS px.  For OSD
- * cameras sx === sy (uniform scale) and the two columns are orthogonal; our
- * SDF primitives are exact for that similarity case (incl. rotation & mirror)
- * and for axis-aligned non-uniform scale.  A sheared affine is NOT a supported
- * camera for rounded/elliptical SDFs (cameraFromOsd never produces one).
+ * The rendered SDFs handle a general 2x2 linear part: shear, non-uniform
+ * scale, rotation and mirror (flip) are all supported.
+ * `i00..i11` are the rows of the inverse 2x2 (screen delta -> world delta);
+ * `det` is the determinant; `singular` marks a non-invertible camera.
  */
 export function readCamera(cam) {
   const c = cam || {}
@@ -246,14 +376,21 @@ export function readCamera(cam) {
   const m11 = num(c.m11, 1)
   const tx = num(c.tx, 0)
   const ty = num(c.ty, 0)
+  const det = m00 * m11 - m01 * m10
+  const singular = Math.abs(det) < 1e-12
+  let i00 = 1
+  let i01 = 0
+  let i10 = 0
+  let i11 = 1
+  if (!singular) {
+    i00 = m11 / det
+    i01 = -m01 / det
+    i10 = -m10 / det
+    i11 = m00 / det
+  }
   const sx = Math.hypot(m00, m10) || 1e-9
   const sy = Math.hypot(m01, m11) || 1e-9
-  const det = m00 * m11 - m01 * m10
-  const cos = m00 / sx
-  const sin = m10 / sx
-  const ortho = Math.abs(m00 * m01 + m10 * m11) <= 1e-3 * sx * sy
-  const uniform = Math.abs(sx - sy) <= 1e-3 * Math.max(sx, sy)
-  return { m00, m01, m10, m11, tx, ty, sx, sy, cos, sin, det, isSimilarity: ortho && uniform }
+  return { m00, m01, m10, m11, tx, ty, det, singular, i00, i01, i10, i11, sx, sy }
 }
 
 export function worldToCss(cam, x, y) {
@@ -272,9 +409,10 @@ export function cssToWorld(cam, x, y) {
 }
 
 /**
- * World-space AABB of the viewport (conservative for rotated cameras: the view
- * is a rotated parallelogram, we take the AABB of its four corners), expanded
- * by marginCss.  Used to cull path shapes before issuing draw ranges.
+ * World-space AABB of the viewport (conservative for sheared/rotated cameras:
+ * the view is a parallelogram; we take the AABB of its four corners), expanded
+ * by marginCss (converted per-axis with the inverse matrix's column norms so a
+ * screen-space margin maps to a conservative world margin in every direction).
  * Returns [minX,minY,maxX,maxY] or null when the camera is singular.
  */
 export function worldViewBounds(cam, cssW, cssH, marginCss = 0) {
@@ -297,9 +435,18 @@ export function worldViewBounds(cam, cssW, cssH, marginCss = 0) {
     if (w.y < minY) minY = w.y
     if (w.y > maxY) maxY = w.y
   }
-  const mx = marginCss / (cam.sx || 1)
-  const my = marginCss / (cam.sy || 1)
-  return [minX - mx, minY - my, maxX + mx, maxY + my]
+  if (marginCss > 0) {
+    // Conservative world margin: a CSS margin of m corresponds to a world
+    // displacement whose screen length is <= max singular value; use the
+    // inverse rows' Euclidean norms (<= 1/sigma_min) as the per-axis bound.
+    const ix = Math.hypot(cam.i00 || 0, cam.i01 || 0) || 0
+    const iy = Math.hypot(cam.i10 || 0, cam.i11 || 0) || 0
+    minX -= marginCss * ix
+    maxX += marginCss * ix
+    minY -= marginCss * iy
+    maxY += marginCss * iy
+  }
+  return [minX, minY, maxX, maxY]
 }
 
 /** Does the world AABB `bbox` intersect `bounds` (both [minX,minY,maxX,maxY])? */

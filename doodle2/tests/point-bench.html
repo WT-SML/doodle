@@ -20,8 +20,11 @@
   <canvas id="gl"></canvas>
   <div id="hud">doodle2 point-bench · waiting for driver…</div>
   <script type="module">
-    import { buildPointCloud } from "../point-cloud.js"
+    import {
+      buildPointCloud, getPointCloudCategories, filterPointCloud, queryPointCloud, rgbaToHex,
+    } from "../point-cloud.js"
     import { PointCloudRenderer } from "../point-renderer.js"
+    import { PointCloudWorkerClient } from "../point-cloud-worker-client.js"
 
     const canvas = document.getElementById("gl")
     const hud = document.getElementById("hud")
@@ -119,6 +122,10 @@
     let dataset = null
     let info = null
     let baseFormat = "u32"
+    let workerClient = null
+    let workerInput = null
+    let baseIndexBySource = null
+    const mainFilterCache = new Map()
 
     async function init({ n = 1000000, seed = 0xd00d2026, format = "u32", dpr = null } = {}) {
       baseFormat = format
@@ -383,8 +390,364 @@
       return out
     }
 
+    // ═══════════════════════════════════════════════════════════════════════
+    // Task-9: palette categories, filter, attribute query, Data Worker client
+    // ═══════════════════════════════════════════════════════════════════════
+
+    function hashTyped(ta) {
+      let h = 2166136261 >>> 0
+      const bytes = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength)
+      if ((bytes.byteOffset & 3) === 0 && (bytes.byteLength & 3) === 0) {
+        const u = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2)
+        for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619) >>> 0 }
+      } else {
+        for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0 }
+      }
+      return h >>> 0
+    }
+    /** Order-sensitive hashes of every data array → comparable equivalence digest. */
+    function datasetDigest(ds) {
+      return {
+        n: ds.n,
+        bounds: [ds.bounds.minX, ds.bounds.minY, ds.bounds.maxX, ds.bounds.maxY],
+        lodCells: Array.from(ds.lodCells || []),
+        paletteKeys: Array.from(ds.paletteKeys || []),
+        counts: (ds.colorStats || []).map((c) => c.count),
+        other: ds.otherCount || 0,
+        filterCategories: ds.filter ? Array.from(ds.filter.categories || []) : null,
+        exact: {
+          pos: hashTyped(ds.exact.pos), colors: hashTyped(ds.exact.colors),
+          cats: hashTyped(ds.exact.cats), origin: hashTyped(ds.exact.origin),
+          chunks: ds.exact.chunks.length,
+        },
+        lod: ds.lod.map((l) => ({
+          cell: l.cell, n: l.n, pos: hashTyped(l.pos), colors: hashTyped(l.colors),
+          counts: hashTyped(l.counts), chunks: l.chunks.length,
+        })),
+        hit: { start: hashTyped(ds.hit.start), idx: hashTyped(ds.hit.idx) },
+      }
+    }
+    function digestEqual(a, b) { return JSON.stringify(a) === JSON.stringify(b) }
+    function getMainDigest() {
+      if (!dataset.__digest) {
+        const d = datasetDigest(dataset)
+        try { Object.defineProperty(dataset, "__digest", { value: d, configurable: true }) } catch { /* ignore */ }
+        return d
+      }
+      return dataset.__digest
+    }
+    function gapSummary(gaps) {
+      const s = [...gaps].sort((a, b) => a - b)
+      if (!s.length) return { frames: 0, mean: 0, p95: 0, max: 0, over50: 0 }
+      let sum = 0
+      for (const g of gaps) sum += g
+      return {
+        frames: gaps.length, mean: sum / gaps.length,
+        p95: s[Math.min(s.length - 1, Math.ceil(s.length * 0.95) - 1)],
+        max: s[s.length - 1], over50: gaps.filter((g) => g > 50).length,
+      }
+    }
+    function progressSummary(events) {
+      let monotonic = true
+      for (let i = 1; i < events.length; i++) if (!(events[i].fraction >= events[i - 1].fraction)) monotonic = false
+      const phases = [], kinds = []
+      for (const e of events) { if (!phases.includes(e.phase)) phases.push(e.phase); if (!kinds.includes(e.kind)) kinds.push(e.kind) }
+      return {
+        count: events.length, monotonic, phases, kinds,
+        uploadEvents: events.filter((e) => e.phase === "upload").length,
+        first: events[0] ? { kind: events[0].kind, phase: events[0].phase, fraction: events[0].fraction } : null,
+        last: events.length ? { kind: events.at(-1).kind, phase: events.at(-1).phase, fraction: events.at(-1).fraction } : null,
+        allInRange: events.every((e) => Number.isFinite(e.fraction) && e.fraction >= 0 && e.fraction <= 1),
+        events: events.map((e) => ({
+          kind: e.kind, phase: e.phase, fraction: +(+e.fraction).toFixed(4),
+          ...(e.level != null ? { level: e.level } : {}),
+          ...(e.chunkIndex != null ? { chunkIndex: e.chunkIndex } : {}),
+          ...(e.loadedBytes != null ? { loadedBytes: e.loadedBytes } : {}),
+        })),
+      }
+    }
+    /** Run fn while sampling requestAnimationFrame intervals on the main thread. */
+    async function withRafMonitor(fn) {
+      const gaps = []
+      let last = 0, running = true
+      const loop = (t) => { if (last) gaps.push(t - last); last = t; if (running) requestAnimationFrame(loop) }
+      requestAnimationFrame(loop)
+      const t0 = now()
+      let value = null, error = null
+      try { value = await fn() } catch (err) { error = err }
+      const ms = now() - t0
+      await new Promise((r) => requestAnimationFrame(() => r(undefined)))
+      running = false
+      await sleep(30)
+      return { value, error, ms, gaps }
+    }
+
+    const filterKey = (cats) => (cats == null ? "all" : Array.from(cats).join(","))
+    function getMainFilter(cats) {
+      const k = filterKey(cats)
+      if (!mainFilterCache.has(k)) mainFilterCache.set(k, filterPointCloud(dataset, cats))
+      return mainFilterCache.get(k)
+    }
+    function ensureBaseInverse() {
+      if (baseIndexBySource) return baseIndexBySource
+      const inv = new Uint32Array(dataset.n)
+      for (let i = 0; i < dataset.n; i++) inv[dataset.exact.origin[i]] = i
+      baseIndexBySource = inv
+      return inv
+    }
+
+    /** Main-thread categories + query timings + filterPointCloud sanity (both DPRs). */
+    async function testMainQueryFilter() {
+      if (!dataset) throw new Error("init first")
+      const list = getPointCloudCategories(dataset)
+      const catTotal = list.reduce((s, c) => s + c.count, 0)
+      const categoriesOk = list.length === dataset.paletteSize + (dataset.meta?.hasOther ? 1 : 0) && catTotal === dataset.n
+      const best = (fn) => {
+        let b = Infinity, r = null
+        for (let k = 0; k < 3; k++) { const t = now(); r = fn(); b = Math.min(b, now() - t) }
+        return { bestMs: b, r }
+      }
+      const allQ = best(() => queryPointCloud(dataset, { limit: 100 }))
+      const catsQ = best(() => queryPointCloud(dataset, { categories: [0, 2], limit: 100 }))
+      const rect = { minX: 1000, minY: 1000, maxX: 2000, maxY: 2000 }
+      const rectQ = best(() => queryPointCloud(dataset, { worldRect: rect, limit: 100 }))
+      const whereCatQ = best(() => queryPointCloud(dataset, { where: (p) => p.category === 1, limit: 100 }))
+      const comboQ = best(() => queryPointCloud(dataset, { categories: [0, 1, 2], worldRect: rect, where: (p) => p.x < 1500, limit: 100 }))
+      // brute-force expected totals for rect / where / combo
+      let expRect = 0, expWhere = 0, expCombo = 0
+      const pos = dataset.exact.pos, cats = dataset.exact.cats
+      for (let i = 0; i < dataset.n; i++) {
+        const x = pos[2 * i], y = pos[2 * i + 1], c = cats[i]
+        if (x >= rect.minX && x <= rect.maxX && y >= rect.minY && y <= rect.maxY) {
+          expRect++
+          if ((c === 0 || c === 1 || c === 2) && x < 1500) expCombo++
+        }
+        if (c === 1) expWhere++
+      }
+      // filterPointCloud main-thread subset (blocking; measured outside worker rAF tests)
+      const tF = now()
+      const sub = getMainFilter([0, 2, 5])
+      const filterMs = now() - tF
+      const subList = getPointCloudCategories(sub)
+      const wantN = list[0].count + list[2].count + list[5].count
+      const inv = ensureBaseInverse()
+      let originOk = true
+      for (let j = 0; j < sub.n && originOk; j++) {
+        const bi = inv[sub.exact.origin[j]]
+        if (bi === undefined || sub.exact.pos[2 * j] !== dataset.exact.pos[2 * bi] ||
+          sub.exact.cats[j] !== dataset.exact.cats[bi] ||
+          sub.exact.colors[4 * j] !== dataset.exact.colors[4 * bi]) originOk = false
+      }
+      let lodSumsOk = true
+      for (const l of sub.lod) { let s = 0; for (let i = 0; i < l.n; i++) s += l.counts[i]; if (s !== sub.n) lodSumsOk = false }
+      const empty = getMainFilter([])
+      const lodCellsEqual = JSON.stringify(sub.lodCells) === JSON.stringify(dataset.lodCells)
+      const emptyGridOk = empty.n === 0 && empty.lod.length === dataset.lod.length &&
+        JSON.stringify(empty.lodCells) === JSON.stringify(dataset.lodCells) &&
+        JSON.stringify(empty.bounds) === JSON.stringify(dataset.bounds)
+      const nullSame = filterPointCloud(dataset, null) === dataset
+      const checksOk = categoriesOk && allQ.r.total === dataset.n && allQ.r.count === 100 && allQ.r.checked === dataset.n &&
+        catsQ.r.total === list[0].count + list[2].count && rectQ.r.total === expRect && whereCatQ.r.total === expWhere &&
+        comboQ.r.total === expCombo && sub.n === wantN && originOk && lodSumsOk && lodCellsEqual && emptyGridOk && nullSame &&
+        allQ.r.categories.reduce((s, c) => s + c.count, 0) === dataset.n
+      return {
+        n: dataset.n,
+        categories: list.map((c) => ({ index: c.index, color: c.color, count: c.count, other: !!c.other })),
+        categoriesOk,
+        checksOk,
+        query: {
+          all: { total: allQ.r.total, count: allQ.r.count, checked: allQ.r.checked, bestMs: allQ.bestMs, tookMs: allQ.r.tookMs },
+          categories: { total: catsQ.r.total, bestMs: catsQ.bestMs },
+          worldRect: { total: rectQ.r.total, expected: expRect, bestMs: rectQ.bestMs },
+          whereCategory: { total: whereCatQ.r.total, expected: expWhere, bestMs: whereCatQ.bestMs },
+          combo: { total: comboQ.r.total, expected: expCombo, bestMs: comboQ.bestMs },
+        },
+        filter: {
+          cats: [0, 2, 5], n: sub.n, wantN, ms: filterMs, lodSumsOk, lodCellsEqual, originOk,
+          boundsEqual: JSON.stringify(sub.bounds) === JSON.stringify(dataset.bounds),
+          paletteLen: sub.palette.length, counts: subList.map((c) => c.count),
+          sumCounts: subList.reduce((s, c) => s + c.count, 0),
+          emptyN: empty.n, emptyGridOk, nullSame, subBytes: sub.bytes.total,
+          workerMainDigestCached: mainFilterCache.has("0,2,5"),
+        },
+      }
+    }
+
+    /** Worker build of a fresh 1M cloud; rAF gaps + progress + digest vs main build. */
+    async function runWorkerBuild() {
+      if (workerClient) { try { workerClient.dispose() } catch { /* ignore */ } workerClient = null }
+      const genT0 = now()
+      const g = generate(1000000, 0xd00d2026)
+      const genMs = now() - genT0
+      workerInput = g
+      const client = new PointCloudWorkerClient()
+      workerClient = client
+      const events = []
+      const t0 = now()
+      const { value: wds, error, ms: buildMs, gaps } = await withRafMonitor(() =>
+        client.build({ positions: g.positions, colors: g.colors }, { width: WORLD, height: WORLD }, {
+          onProgress: (p) => events.push({ ...p, t: now() - t0 }),
+        }),
+      )
+      if (error) throw error
+      const wDigest = datasetDigest(wds)
+      const mainDigest = getMainDigest()
+      const digestEq = digestEqual(wDigest, mainDigest)
+      const wList = getPointCloudCategories(wds)
+      return {
+        genMs, buildMs, workerBuildMs: wds.timings?.totalMs, n: wds.n,
+        inputBytes: g.positions.byteLength + g.colors.byteLength,
+        bytes: wds.bytes?.total, gpuBytes: wds.bytes?.exactCats,
+        digestEqual: digestEq, digestN: wDigest.n, mainDigestN: mainDigest.n,
+        lodCells: Array.from(wds.lodCells), lodN: wds.lod.map((l) => l.n),
+        categoriesOk: wList.length === 8 && wList.reduce((s, c) => s + c.count, 0) === wds.n,
+        categories: wList.map((c) => ({ index: c.index, color: c.color, count: c.count })),
+        gaps: gapSummary(gaps), progress: progressSummary(events),
+      }
+    }
+
+    /** Worker filter vs main filterPointCloud: digest equality, sourceIndex, progress, rAF gaps. */
+    async function runWorkerFilter() {
+      const client = workerClient
+      if (!client) throw new Error("runWorkerBuild first")
+      const inv = ensureBaseInverse()
+      const out = []
+      for (const cats of [[0, 2, 5], [7], []]) {
+        const mainT = now()
+        const mainF = getMainFilter(cats)
+        const mainMs = now() - mainT
+        const events = []
+        const t0 = now()
+        const { value: wf, error, ms: wallMs, gaps } = await withRafMonitor(() =>
+          client.filter({ categories: cats }, { onProgress: (p) => events.push({ ...p, t: now() - t0 }) }),
+        )
+        if (error) throw error
+        const md = datasetDigest(mainF), wd = datasetDigest(wf)
+        const digestEq = digestEqual(wd, md)
+        let sourceOk = true
+        for (let j = 0; j < wf.n; j++) {
+          const bi = inv[wf.exact.origin[j]]
+          if (bi === undefined || wf.exact.pos[2 * j] !== dataset.exact.pos[2 * bi] ||
+            wf.exact.cats[j] !== dataset.exact.cats[bi] ||
+            wf.exact.colors[4 * j] !== dataset.exact.colors[4 * bi]) { sourceOk = false; break }
+        }
+        let lodSumsOk = true
+        for (const l of wf.lod) { let s = 0; for (let i = 0; i < l.n; i++) s += l.counts[i]; if (s !== wf.n) lodSumsOk = false }
+        const catsW = getPointCloudCategories(wf)
+        out.push({
+          cats, n: wf.n, mainN: mainF.n, wallMs, workerFilterMs: wf.timings?.totalMs, mainMs,
+          digestEqual: digestEq, sourceOk, lodSumsOk,
+          lodCellsEqual: JSON.stringify(wf.lodCells) === JSON.stringify(dataset.lodCells),
+          boundsEqual: JSON.stringify(wf.bounds) === JSON.stringify(dataset.bounds),
+          counts: catsW.map((c) => c.count), countsSum: catsW.reduce((s, c) => s + c.count, 0),
+          paletteLen: wf.palette.length, lodLayers: wf.lod.length,
+          gaps: gapSummary(gaps), progress: progressSummary(events),
+        })
+      }
+      return out
+    }
+
+    async function runWorkerClearDispose() {
+      const client = workerClient
+      if (!client) throw new Error("runWorkerBuild first")
+      await client.clear()
+      await client.clear() // idempotent second clear (base already null)
+      let afterClear = null
+      try { await client.filter({ categories: [1] }) } catch (e) { afterClear = e.message }
+      client.dispose()
+      client.dispose() // idempotent
+      let afterDisposeBuild = null, afterDisposeFilter = null
+      try { await client.build({ positions: new Float32Array(2), colors: new Uint32Array([0xff0000]) }) } catch (e) { afterDisposeBuild = e.message }
+      try { await client.filter({ categories: [1] }) } catch (e) { afterDisposeFilter = e.message }
+      workerClient = null
+      return {
+        cleared: true, clearedTwice: true,
+        afterClearRejected: !!afterClear, afterClearMessage: afterClear,
+        afterDisposeBuildRejected: !!afterDisposeBuild, afterDisposeBuildMessage: afterDisposeBuild,
+        afterDisposeFilterRejected: !!afterDisposeFilter, afterDisposeFilterMessage: afterDisposeFilter,
+      }
+    }
+
+    /** Chunked Uint8/single + whole-package fallback + pre-abort / in-flight abort. */
+    async function runWorkerExtras() {
+      const client = new PointCloudWorkerClient()
+      const out = {}
+      try {
+        // pre-aborted signal rejects immediately, no worker op started
+        const ac0 = new AbortController()
+        ac0.abort()
+        try { await client.build(workerInput, {}, { signal: ac0.signal }); out.preAborted = null }
+        catch (e) { out.preAborted = e.name }
+
+        // in-flight abort during chunk upload -> AbortError; worker remains usable
+        const ac = new AbortController()
+        const timer = setTimeout(() => ac.abort(), 4)
+        const tAbort = now()
+        try {
+          await client.build({ positions: workerInput.positions, colors: workerInput.colors }, { width: WORLD, height: WORLD }, { signal: ac.signal })
+          out.inflightAborted = null
+        } catch (e) { out.inflightAborted = e.name }
+        clearTimeout(timer)
+        out.inflightMs = now() - tAbort
+        await sleep(250)
+
+        // after abort: small chunked Uint32 build must still work
+        const nS = 5000
+        const posS = workerInput.positions.slice(0, nS * 2)
+        const colS = workerInput.colors.slice(0, nS)
+        const evS = []
+        const small = await client.build({ positions: posS, colors: colS }, { width: WORLD, height: WORLD }, { onProgress: (p) => evS.push(p) })
+        const mainS = buildPointCloud({ positions: posS, colors: colS }, { width: WORLD, height: WORLD })
+        out.small = { n: small.n, digestEqual: digestEqual(datasetDigest(small), datasetDigest(mainS)), progress: progressSummary(evS) }
+
+        // single colour through the chunked path (no colours stream; opts.color)
+        const posE = workerInput.positions.slice(0, 3000 * 2)
+        const singleEv = []
+        const single = await client.build({ positions: posE }, { width: WORLD, height: WORLD, color: "#ff5d6c" }, { onProgress: (p) => singleEv.push(p) })
+        const mainE = buildPointCloud({ positions: posE }, { width: WORLD, height: WORLD, color: "#ff5d6c" })
+        out.single = {
+          n: single.n, uniqueColors: single.uniqueColors, colorMode: single.colorMode,
+          digestEqual: digestEqual(datasetDigest(single), datasetDigest(mainE)),
+          firstColor: rgbaToHex(single.exact.colors[0], single.exact.colors[1], single.exact.colors[2], single.exact.colors[3]),
+          progress: progressSummary(singleEv),
+        }
+
+        // Uint8 RGBA chunked path
+        const nU = 4000
+        const posU = workerInput.positions.slice(0, nU * 2)
+        const colU = new Uint8Array(nU * 4)
+        const c4 = [[255, 93, 108], [69, 200, 255], [155, 229, 100], [255, 180, 84]]
+        for (let i = 0; i < nU; i++) { const c = c4[i % 4]; colU[4 * i] = c[0]; colU[4 * i + 1] = c[1]; colU[4 * i + 2] = c[2]; colU[4 * i + 3] = 255 }
+        const rgba = await client.build({ positions: posU, colors: colU }, { width: WORLD, height: WORLD })
+        const mainU = buildPointCloud({ positions: posU, colors: colU }, { width: WORLD, height: WORLD })
+        out.rgba = { n: rgba.n, colorMode: rgba.colorMode, uniqueColors: rgba.uniqueColors, digestEqual: digestEqual(datasetDigest(rgba), datasetDigest(mainU)), categories: getPointCloudCategories(rgba).length }
+
+        // hex[] colours + Float32Array positions -> whole-package fallback (no upload phase)
+        const nH = 2000
+        const posH = new Float32Array(nH * 2)
+        const hexH = new Array(nH)
+        for (let i = 0; i < nH; i++) {
+          posH[2 * i] = -300 + (i % 200) * 7.5 + (i % 7) * 0.25
+          posH[2 * i + 1] = 100 + Math.floor(i / 200) * 60 + (i % 5)
+          hexH[i] = i % 2 ? "#ff5d6c" : "#45c8ff"
+        }
+        const wholeEv = []
+        const whole = await client.build({ positions: posH, colors: hexH }, { width: 4096, height: 4096 }, { onProgress: (p) => wholeEv.push(p) })
+        const mainH = buildPointCloud({ positions: posH, colors: hexH }, { width: 4096, height: 4096 })
+        out.whole = { n: whole.n, uniqueColors: whole.uniqueColors, colorMode: whole.colorMode, digestEqual: digestEqual(datasetDigest(whole), datasetDigest(mainH)), progress: progressSummary(wholeEv) }
+        return out
+      } finally {
+        try { await client.clear() } catch { /* ignore */ }
+        try { client.dispose() } catch { /* ignore */ }
+        workerInput = null
+        mainFilterCache.clear()
+        baseIndexBySource = null
+      }
+    }
+
     window.__pointBench = {
       init, measureScenario, measureExactHome, testPick, testRotationFlip, testContextLoss, testFormats,
+      testMainQueryFilter, runWorkerBuild, runWorkerFilter, runWorkerClearDispose, runWorkerExtras,
       meta: () => ({
         dpr: window.devicePixelRatio || 1, cssW: cssW(), cssH: cssH(), pixelW: canvas.width, pixelH: canvas.height,
         ua: navigator.userAgent, gpu: renderer?.getState?.().device || null,

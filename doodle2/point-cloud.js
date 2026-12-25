@@ -36,7 +36,7 @@
 
 import { colorToRgba, packRgba, unpackRgba } from "./color.js"
 
-export const POINT_CLOUD_VERSION = 1
+export const POINT_CLOUD_VERSION = 2
 export const DEFAULT_COLOR = "#ff5d6c"
 export const MAX_PALETTE = 64
 
@@ -330,8 +330,12 @@ function tileLayout(bounds, span, opts) {
   return { tileSize, tilesX, tilesY, tileCount: tilesX * tilesY, divisions }
 }
 
-/** Counting-sort points by tile. Returns contiguous chunks, source indices, etc. */
-function tileSort(rawPos, rawColors, rawCats, n, bounds, layout) {
+/**
+ * Counting-sort points by tile. Returns contiguous chunks, source indices, etc.
+ * `originSrc` (optional) maps selected-array index -> original source index; used by
+ * filterPointCloud so a subset keeps the input index of the base point.
+ */
+function tileSort(rawPos, rawColors, rawCats, n, bounds, layout, originSrc) {
   const { tileSize, tilesX, tilesY, tileCount } = layout
   const { minX, minY } = bounds
   const tileOf = new Uint16Array(n)
@@ -361,7 +365,7 @@ function tileSort(rawPos, rawColors, rawCats, n, bounds, layout) {
     colors[4 * j + 2] = rawColors[4 * i + 2]
     colors[4 * j + 3] = rawColors[4 * i + 3]
     cats[j] = rawCats[i]
-    origin[j] = i
+    origin[j] = originSrc ? originSrc[i] : i
   }
   const chunks = []
   for (let t = 0; t < tileCount; t++) {
@@ -562,11 +566,18 @@ function aggregateLevel(exact, cats, n, bounds, layout, cell, opts, pal) {
  */
 export function buildPointCloud(input, opts = {}) {
   const tStart = now()
+  const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null
+  const report = (phase, fraction, extra) => {
+    if (!onProgress) return
+    try { onProgress({ phase, fraction: clamp(fraction, 0, 1), ...extra }) } catch { /* a UI callback must not break the build */ }
+  }
+  report("parse", 0)
   const { arr: rawPos, n } = readPositions(input, opts)
   const colorInput = readColorInput(input, opts)
   const bounds = readBounds(rawPos, n, opts)
   const span = Math.max(bounds.width, bounds.height) || 1
   const tBounds = now()
+  report("parse", 0.05)
 
   const parsedColors = parseColors(colorInput, n)
   const rawColors = parsedColors.raw
@@ -574,6 +585,7 @@ export function buildPointCloud(input, opts = {}) {
   const catsRaw = new Uint8Array(n)
   assignBins(rawColors, n, pal, catsRaw)
   const tColors = now()
+  report("colors", 0.25)
 
   const layout = tileLayout(bounds, span, opts)
   let exact
@@ -583,22 +595,36 @@ export function buildPointCloud(input, opts = {}) {
   let tTile = tColors
 
   if (n === 0) {
-    exact = { kind: "exact", n: 0, pos: new Float32Array(0), colors: new Uint8Array(0), origin: new Uint32Array(0), chunks: [] }
+    exact = {
+      kind: "exact", n: 0, pos: new Float32Array(0), colors: new Uint8Array(0), cats: new Uint8Array(0),
+      origin: new Uint32Array(0), chunks: [],
+    }
     hit = {
       cols: clamp(Math.floor(opts.hitDivisions ?? 64), 1, 256), rows: clamp(Math.floor(opts.hitDivisions ?? 64), 1, 256),
       cellW: 1, cellH: 1, minX: bounds.minX, minY: bounds.minY,
       start: new Int32Array(clamp(Math.floor(opts.hitDivisions ?? 64), 1, 256) ** 2 + 1), idx: new Uint32Array(0),
     }
     lod = []
+    timings.tileSortMs = 0
+    timings.hitMs = 0
+    timings.lodMs = 0
+    report("tileSort", 0.45)
+    report("hit", 0.55)
+    report("lod", 1, { level: 0, levels: 0 })
   } else {
     const sorted = tileSort(rawPos, rawColors, catsRaw, n, bounds, layout)
     const tTileEnd = now()
     timings.tileSortMs = tTileEnd - tTile
-    exact = { kind: "exact", n, pos: sorted.pos, colors: sorted.colors, origin: sorted.origin, chunks: sorted.chunks }
+    exact = {
+      kind: "exact", n, pos: sorted.pos, colors: sorted.colors, cats: sorted.cats,
+      origin: sorted.origin, chunks: sorted.chunks,
+    }
+    report("tileSort", 0.45)
     const tHit0 = now()
     hit = buildHitIndex(exact.pos, n, bounds, opts.hitDivisions ?? 64)
     const tHit1 = now()
     timings.hitMs = tHit1 - tHit0
+    report("hit", 0.55)
 
     // LOD cells: adaptive to span. finest = span / lodDivisions; coarser × growth.
     const finest = opts.lodDivisions ? span / Math.max(1, Number(opts.lodDivisions)) : span / 512
@@ -614,13 +640,15 @@ export function buildPointCloud(input, opts = {}) {
     // coarsest → finest (renderer selection order)
     cells = [...new Set(cells)].sort((a, b) => b - a)
     let tLod = now()
-    for (const cell of cells) {
+    for (let li = 0; li < cells.length; li++) {
+      const cell = cells[li]
       const a = now()
       const res = aggregateLevel(exact, sorted.cats, n, bounds, layout, cell, opts, pal)
       const b = now()
       lod.push(res.layer)
       timings.lodPerLevel.push({ cell, ms: b - a, count: res.layer.n, chunks: res.layer.chunks.length })
       tLod = b
+      report("lod", 0.55 + 0.45 * ((li + 1) / cells.length), { level: li, levels: cells.length, cell })
     }
     timings.lodMs = tLod - tHit1
   }
@@ -631,6 +659,7 @@ export function buildPointCloud(input, opts = {}) {
   const addBytes = (name, v) => { const b = v.byteLength || 0; byteParts[name] = (byteParts[name] || 0) + b; bytes += b }
   addBytes("exactPos", exact.pos)
   addBytes("exactColors", exact.colors)
+  addBytes("exactCats", exact.cats)
   addBytes("exactOrigin", exact.origin)
   addBytes("hitIndex", hit.idx)
   addBytes("hitStart", hit.start)
@@ -677,8 +706,10 @@ export function buildPointCloud(input, opts = {}) {
       colorMode: parsedColors.mode,
       width: Number(opts.width) || null,
       height: Number(opts.height) || null,
+      cats: "paletteBin",
     },
   }
+  report("done", 1)
   return dataset
 }
 
@@ -744,3 +775,516 @@ export function pickPoint(dataset, wx, wy, radiusWorld) {
 }
 
 export { pickPoint as queryPointHit }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task-9 additions: palette categories, filtering, attribute queries, progress.
+// (buildPointCloud() above gained exact.cats + opts.onProgress; everything here
+//  is additive — the synchronous build/pick API stays compatible.)
+
+const HEX2 = (() => {
+  const t = new Array(256)
+  for (let i = 0; i < 256; i++) t[i] = (i < 16 ? "0" : "") + i.toString(16)
+  return t
+})()
+
+function hexFromBytes(r, g, b, a = 255) {
+  return a >= 255 ? `#${HEX2[r]}${HEX2[g]}${HEX2[b]}` : `#${HEX2[r]}${HEX2[g]}${HEX2[b]}${HEX2[a]}`
+}
+
+/** Per-query small hex cache (8-colour data -> 8 strings; capped for many-colour data). */
+function cachedHex(cache, r, g, b, a) {
+  if (!cache) return hexFromBytes(r, g, b, a)
+  const key = packRgba(r, g, b, a)
+  let h = cache.get(key)
+  if (h === undefined) {
+    h = hexFromBytes(r, g, b, a)
+    if (cache.size < 8192) cache.set(key, h)
+  }
+  return h
+}
+
+/**
+ * Reused object passed to queryPointCloud's where(pointInfo) callback. Class fields
+ * are plain (fast hidden class); colour fields are prototype getters so they are
+ * only formatted when the callback actually reads them. Do not retain the object.
+ */
+class QueryPointInfo {
+  constructor(hexCache) {
+    this.index = 0
+    this.sourceIndex = 0
+    this.x = 0
+    this.y = 0
+    this.category = 0
+    this.cat = 0
+    this.r = 0
+    this.g = 0
+    this.b = 0
+    this.a = 0
+    this.colorInt = 0
+    this.categoryColor = ""
+    this.categoryKey = 0
+    this._hexCache = hexCache || null
+    this._rgba = [0, 0, 0, 0]
+  }
+  get rgba() {
+    const a = this._rgba
+    a[0] = this.r; a[1] = this.g; a[2] = this.b; a[3] = this.a
+    return a
+  }
+  get color() { return cachedHex(this._hexCache, this.r, this.g, this.b, this.a) }
+  get hex() { return this.color }
+}
+
+function binsInfo(dataset) {
+  const palette = dataset?.palette || []
+  const hasOther = dataset?.meta?.hasOther != null
+    ? !!dataset.meta.hasOther
+    : !!(dataset?.otherCount > 0 || dataset?.otherColor)
+  return { palette, hasOther, numBins: palette.length + (hasOther ? 1 : 0) }
+}
+
+/**
+ * exact.cats for datasets built before cats existed: derive from exact RGBA bytes
+ * using the palette keys (other bin = last). Cached on exact.cats. New datasets
+ * always carry exact.cats directly, so this is only a compatibility fallback.
+ */
+function getExactCats(dataset) {
+  const ex = dataset?.exact
+  if (!ex) return new Uint8Array(0)
+  if (ex.cats instanceof Uint8Array) return ex.cats
+  const n = ex.n || 0
+  const cats = new Uint8Array(n)
+  const info = binsInfo(dataset)
+  const keys = dataset.paletteKeys || info.palette.map((p) => p.color)
+  const keyToBin = new Map()
+  for (let i = 0; i < keys.length; i++) keyToBin.set(keys[i] >>> 0, i)
+  const otherBin = keys.length
+  const c = ex.colors
+  for (let i = 0; i < n; i++) {
+    const key = packRgba(c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3])
+    const b = keyToBin.get(key)
+    cats[i] = b === undefined ? (info.hasOther ? otherBin : 0) : b
+  }
+  try {
+    Object.defineProperty(ex, "cats", { value: cats, writable: true, configurable: true, enumerable: true })
+  } catch { ex.cats = cats }
+  return cats
+}
+
+/**
+ * Build the category descriptor list (palette order, optional synthetic "other"
+ * last). `counts` can override the counts (used by query histograms); otherwise
+ * counts come from dataset.colorStats / palette.
+ *
+ * Fields: {index, color, hex, rgba, count, key, colorInt, present, other?}
+ *   index    bin index used by exact.cats (other = palette.length, last)
+ *   color    '#rrggbb' | '#rrggbbaa' (same shape as pickPoint().color; CSS-friendly)
+ *   hex      alias of color
+ *   key      packed 0xAARRGGBB colour key (same value as colorInt)
+ *   other    true only for the synthetic top-K overflow bucket
+ */
+function buildCategoryList(dataset, counts) {
+  if (!dataset || !Array.isArray(dataset.palette) || !dataset.palette.length) return []
+  const { palette, hasOther } = binsInfo(dataset)
+  const cs = dataset.colorStats || []
+  const out = []
+  for (let i = 0; i < palette.length; i++) {
+    const p = palette[i]
+    const rgba = Array.isArray(p.rgba) ? p.rgba : unpackRgba(p.color >>> 0)
+    const hex = p.hex || rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3])
+    const count = counts ? (counts[i] || 0) : (cs[i]?.count ?? p.count ?? 0)
+    out.push({
+      index: i, color: hex, hex, rgba: [rgba[0], rgba[1], rgba[2], rgba[3]], count,
+      key: p.color >>> 0, colorInt: p.color >>> 0, present: count > 0,
+    })
+  }
+  if (hasOther) {
+    const oc = dataset.otherColor >>> 0
+    const rgba = unpackRgba(oc)
+    const hex = rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3])
+    const count = counts
+      ? (counts[palette.length] || 0)
+      : (dataset.otherCount ?? cs[palette.length]?.count ?? 0)
+    out.push({
+      index: palette.length, color: hex, hex, rgba: [rgba[0], rgba[1], rgba[2], rgba[3]], count,
+      key: oc, colorInt: oc, present: count > 0, other: true,
+    })
+  }
+  return out
+}
+
+/**
+ * Palette categories of a dataset / filtered dataset:
+ *   getPointCloudCategories(dataset) -> [{index,color,hex,rgba,count,key,colorInt,present,other?}]
+ * `index` matches exact.cats (0..paletteSize-1; synthetic "other" is last). Filtered
+ * datasets keep the parent bin index space, so excluded categories are still listed
+ * with count 0. counts always sum to dataset.n.
+ */
+export function getPointCloudCategories(dataset) {
+  return buildCategoryList(dataset)
+}
+
+function normalizeCategorySelection(categories, numBins) {
+  if (categories == null || categories === "all") return null
+  let arr
+  if (typeof categories === "number") arr = [categories]
+  else if (typeof categories === "object" && categories !== null && typeof categories[Symbol.iterator] === "function") arr = Array.from(categories)
+  else throw new TypeError("point-cloud: categories must be an array of palette bin indices (or null/undefined for all)")
+  const allowed = new Uint8Array(numBins)
+  let count = 0
+  const sorted = []
+  for (const raw of arr) {
+    const i = Number(raw)
+    if (Number.isInteger(i) && i >= 0 && i < numBins && !allowed[i]) { allowed[i] = 1; count++; sorted.push(i) }
+  }
+  sorted.sort((a, b) => a - b)
+  return { allowed, count, sorted, requested: arr.length }
+}
+
+function normalizeWorldRect(r) {
+  if (r == null) return null
+  let minX, minY, maxX, maxY
+  if (Array.isArray(r)) {
+    if (r.length < 4) throw new TypeError("point-cloud: worldRect array must be [minX,minY,maxX,maxY]")
+    minX = Number(r[0]); minY = Number(r[1]); maxX = Number(r[2]); maxY = Number(r[3])
+  } else if (typeof r === "object") {
+    if (Number.isFinite(Number(r.width)) && Number.isFinite(Number(r.height))) {
+      minX = Number.isFinite(Number(r.x)) ? Number(r.x) : Number(r.minX ?? 0)
+      minY = Number.isFinite(Number(r.y)) ? Number(r.y) : Number(r.minY ?? 0)
+      maxX = minX + Number(r.width)
+      maxY = minY + Number(r.height)
+    } else {
+      minX = Number(r.minX); minY = Number(r.minY); maxX = Number(r.maxX); maxY = Number(r.maxY)
+    }
+  } else throw new TypeError("point-cloud: worldRect must be {minX,minY,maxX,maxY} or {x,y,width,height}")
+  if (![minX, minY, maxX, maxY].every(Number.isFinite)) throw new TypeError("point-cloud: worldRect has non-finite values")
+  if (minX > maxX) { const t = minX; minX = maxX; maxX = t }
+  if (minY > maxY) { const t = minY; minY = maxY; maxY = t }
+  return { minX, minY, maxX, maxY }
+}
+
+function layoutFromDataset(dataset) {
+  const m = dataset.meta || {}
+  const div = clamp(Math.floor(m.tileDivisions ?? 64), 1, 128)
+  if (Number.isFinite(m.tileSize) && Number.isFinite(m.tilesX) && Number.isFinite(m.tilesY)) {
+    return {
+      tileSize: m.tileSize, tilesX: m.tilesX, tilesY: m.tilesY,
+      tileCount: m.tileCount ?? m.tilesX * m.tilesY, divisions: div,
+    }
+  }
+  return tileLayout(dataset.bounds, dataset.span || Math.max(dataset.bounds.width, dataset.bounds.height) || 1, { tileDivisions: div })
+}
+
+/**
+ * filterPointCloud(dataset, categories, opts) -> new dataset with the points whose
+ * exact.cats bin is in `categories` (array of bin indices from exact.cats /
+ * getPointCloudCategories; null/undefined = all -> returns the SAME dataset).
+ *
+ * Semantics of the returned subset dataset:
+ *   * bounds, span, lodCells (same cell values / same LOD grid), tile grid
+ *     (tileSize/tilesX/tilesY/tileCount) and hit grid (cols/rows) are preserved.
+ *   * exact.pos/colors/cats/origin are tile-sorted in the original relative order;
+ *     exact.origin is remapped to the ORIGINAL INPUT sourceIndex (base exact.origin),
+ *     also for chained filters.
+ *   * exact.cats keeps the parent palette bin index space; palette/colorStats keep
+ *     all bins (excluded -> count 0), other stays last; filtered counts are exact.
+ *   * lod layers are recomputed with the same cells/jitter/palette bins; LOD counts
+ *     sum to the subset n, LOD chunks are exact; fidelity is recomputed.
+ *   * hit index is rebuilt for the subset; the hit grid geometry is unchanged.
+ *   * categories=[] yields a 0-point dataset (grid/bounds/palette retained).
+ *   * opts.onProgress({phase,fraction}) phases: filterSelect, filterSort, filterHit,
+ *     filterLod, filterDone; fraction monotonic 0..1.
+ */
+export function filterPointCloud(dataset, categories, opts = {}) {
+  if (!dataset || !dataset.exact) throw new TypeError("filterPointCloud: dataset required")
+  const tStart = now()
+  const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null
+  const report = (phase, fraction, extra) => {
+    if (!onProgress) return
+    try { onProgress({ phase, fraction: clamp(fraction, 0, 1), ...extra }) } catch { /* ignore UI errors */ }
+  }
+  const { palette, hasOther, numBins } = binsInfo(dataset)
+  const sel = normalizeCategorySelection(categories, numBins)
+  if (sel === null) return dataset
+  report("filterSelect", 0)
+  const cats = getExactCats(dataset)
+  const n = dataset.n || 0
+  const allowed = sel.allowed
+  const counts = new Uint32Array(numBins)
+  let nSel = 0
+  for (let i = 0; i < n; i++) {
+    const c = cats[i]
+    if (c < numBins && allowed[c]) { counts[c]++; nSel++ }
+  }
+  report("filterSelect", 0.15)
+  // covers every point (also the n=0 case) -> "all" is the original dataset
+  if (nSel === n) return dataset
+
+  const tSel = now()
+  const bounds = { ...dataset.bounds }
+  const span = dataset.span || Math.max(bounds.width, bounds.height) || 1
+  const layout = layoutFromDataset(dataset)
+  const baseOrigin = dataset.exact.origin
+  const basePos = dataset.exact.pos
+  const baseColors = dataset.exact.colors
+  const selPos = new Float32Array(nSel * 2)
+  const selColors = new Uint8Array(nSel * 4)
+  const selCats = new Uint8Array(nSel)
+  const selOrigin = new Uint32Array(nSel)
+  let j = 0
+  for (let i = 0; i < n; i++) {
+    const c = cats[i]
+    if (!allowed[c]) continue
+    selPos[2 * j] = basePos[2 * i]
+    selPos[2 * j + 1] = basePos[2 * i + 1]
+    selColors[4 * j] = baseColors[4 * i]
+    selColors[4 * j + 1] = baseColors[4 * i + 1]
+    selColors[4 * j + 2] = baseColors[4 * i + 2]
+    selColors[4 * j + 3] = baseColors[4 * i + 3]
+    selCats[j] = c
+    selOrigin[j] = baseOrigin ? baseOrigin[i] : i
+    j++
+  }
+  const selectMs = now() - tSel
+  const tSort = now()
+  const sorted = tileSort(selPos, selColors, selCats, nSel, bounds, layout, selOrigin)
+  const exact = {
+    kind: "exact", n: nSel, pos: sorted.pos, colors: sorted.colors, cats: sorted.cats,
+    origin: sorted.origin, chunks: sorted.chunks,
+  }
+  const tileSortMs = now() - tSort
+  report("filterSort", 0.35)
+
+  const tHit = now()
+  const hit = buildHitIndex(exact.pos, nSel, bounds, dataset.hit?.cols ?? dataset.meta?.hitDivisions ?? 64)
+  const hitMs = now() - tHit
+  report("filterHit", 0.45)
+
+  // same LOD grid as the parent; aggregate with the parent's palette/bin space.
+  const cells = Array.isArray(dataset.lodCells) && dataset.lodCells.length
+    ? dataset.lodCells.slice()
+    : (dataset.lod || []).map((l) => l.cell)
+  const jitter = dataset.meta?.lodJitter == null ? 0.35 : Number(dataset.meta.lodJitter)
+  const binRgba = palette.map((p) => (Array.isArray(p.rgba) ? p.rgba : unpackRgba(p.color >>> 0)))
+  if (hasOther) binRgba.push(unpackRgba(dataset.otherColor >>> 0))
+  const pal = { bins: numBins, hasOther, binRgba }
+  const lod = []
+  const lodPerLevel = []
+  const tLod = now()
+  for (let li = 0; li < cells.length; li++) {
+    const a = now()
+    const res = aggregateLevel(exact, exact.cats, nSel, bounds, layout, cells[li], { lodJitter: jitter }, pal)
+    const b = now()
+    lod.push(res.layer)
+    lodPerLevel.push({ cell: cells[li], ms: b - a, count: res.layer.n, chunks: res.layer.chunks.length })
+    report("filterLod", 0.45 + 0.55 * ((li + 1) / Math.max(1, cells.length)), { level: li, levels: cells.length, cell: cells[li] })
+  }
+  const lodMs = now() - tLod
+
+  // palette / colorStats: same bin order, counts recomputed for the subset.
+  const newPalette = palette.map((p, i) => ({ ...p, count: counts[i] }))
+  const otherCount = hasOther ? counts[palette.length] : 0
+  const otherColor = dataset.otherColor >>> 0
+  const colorStats = newPalette.map((p) => ({ color: p.color, rgba: p.rgba, hex: p.hex, count: p.count }))
+  if (hasOther) {
+    const rgba = unpackRgba(otherColor)
+    colorStats.push({ color: otherColor, rgba, hex: rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]), count: otherCount, other: true })
+  }
+  const paletteKeys = dataset.paletteKeys ? dataset.paletteKeys.slice() : palette.map((p) => p.color)
+  const timings = {
+    selectMs, tileSortMs, hitMs, lodMs, lodPerLevel,
+    filterMs: now() - tStart, totalMs: now() - tStart,
+  }
+
+  let bytes = 0
+  const byteParts = {}
+  const addBytes = (name, v) => { const b = v.byteLength || 0; byteParts[name] = (byteParts[name] || 0) + b; bytes += b }
+  addBytes("exactPos", exact.pos)
+  addBytes("exactColors", exact.colors)
+  addBytes("exactCats", exact.cats)
+  addBytes("exactOrigin", exact.origin)
+  addBytes("hitIndex", hit.idx)
+  addBytes("hitStart", hit.start)
+  for (const l of lod) { addBytes("lodPos", l.pos); addBytes("lodColors", l.colors); addBytes("lodCounts", l.counts) }
+  byteParts.total = bytes
+
+  report("filterDone", 1)
+  return {
+    version: POINT_CLOUD_VERSION,
+    n: nSel,
+    count: nSel,
+    bounds,
+    span,
+    exact,
+    lod,
+    lodCells: lod.map((l) => l.cell),
+    hit,
+    palette: newPalette,
+    paletteKeys,
+    otherColor,
+    otherCount,
+    colorStats,
+    uniqueColors: dataset.uniqueColors ?? palette.length,
+    paletteSize: palette.length,
+    colorMode: dataset.colorMode,
+    fidelity: lod.map((l) => ({ cell: l.cell, ...l.fidelity })),
+    timings,
+    bytes: byteParts,
+    meta: {
+      ...(dataset.meta || {}),
+      filtered: true,
+      filterCategories: sel.sorted.slice(),
+      filterSourceN: dataset.n,
+      hasOther,
+      cats: "paletteBin",
+    },
+    filter: { categories: sel.sorted.slice(), sourceN: dataset.n, count: nSel, ms: timings.filterMs },
+  }
+}
+
+/**
+ * queryPointCloud(dataset, {categories?, worldRect?, where?, limit=100, offset=0})
+ *
+ * Linear exact-layer scan (N points; no per-point object allocation unless where is
+ * supplied). Result:
+ *   {count, total, points, categories, tookMs, checked, scanned, limit, offset,
+ *    filterCategories}
+ *   count     = points.length on this page (after offset/limit)
+ *   total     = all matching points (before offset/limit)
+ *   checked   = exact points inspected (N normally; 0 for short-circuit empty categories)
+ *   categories= histogram over ALL matches, same shape as getPointCloudCategories
+ *               (all bins; count = match count; sum == total)
+ *   points    = first page in dataset internal (tile) order:
+ *               {index, sourceIndex, x, y, rgba, color, category, r,g,b,a,colorInt,hex}
+ *               color/rgba are the point's EXACT per-point RGBA (other bucket too);
+ *               category is its exact.cats bin index.
+ *   where(pointInfo): receives a REUSED object (do not retain it):
+ *               {index,sourceIndex,x,y,category,cat,r,g,b,a,colorInt,
+ *                color,hex,rgba (lazy getters, exact point colour),
+ *                categoryColor,categoryKey (palette bin representative)}
+ *   `categories` filters by bin index array (null/undefined = all, [] = none).
+ *   `worldRect`: {minX,minY,maxX,maxY} | {x,y,width,height} | [minX,minY,maxX,maxY].
+ *   `where` runs after the cheap category/worldRect filters.
+ */
+export function queryPointCloud(dataset, options = {}) {
+  const t0 = now()
+  const infoBins = binsInfo(dataset)
+  const palette = infoBins.palette
+  const hasOther = infoBins.hasOther
+  const numBins = infoBins.numBins
+  let sel
+  try { sel = normalizeCategorySelection(options.categories, numBins) } catch (err) { throw err }
+  let worldRect
+  try { worldRect = normalizeWorldRect(options.worldRect) } catch (err) { throw err }
+  const n = dataset?.exact?.n > 0 ? dataset.n : 0
+  let limit = options.limit === undefined ? 100 : Number(options.limit)
+  if (Number.isNaN(limit) || limit < 0) limit = 0
+  if (limit === Infinity) limit = n
+  limit = Math.max(0, Math.min(n, Math.floor(limit)))
+  let offset = options.offset === undefined ? 0 : Number(options.offset)
+  if (!Number.isFinite(offset) || offset < 0) offset = 0
+  offset = Math.floor(offset)
+  const where = typeof options.where === "function" ? options.where : null
+  const filterCategories = sel ? sel.sorted.slice() : null
+  const baseResult = (points, total, matchCounts, checked) => ({
+    count: points.length,
+    total,
+    points,
+    categories: buildCategoryList(dataset, matchCounts),
+    tookMs: now() - t0,
+    checked,
+    scanned: checked,
+    limit,
+    offset,
+    filterCategories,
+  })
+  if (n === 0 || (sel && sel.count === 0)) {
+    return baseResult([], 0, new Uint32Array(numBins), 0)
+  }
+
+  const exact = dataset.exact
+  const cats = getExactCats(dataset)
+  const pos = exact.pos
+  const colors = exact.colors
+  const origin = exact.origin
+  const allowed = sel ? sel.allowed : null
+  const matchCounts = new Uint32Array(numBins)
+  const points = []
+  let total = 0
+
+  // palette representatives for where()'s cheap category fields (hex + packed key)
+  const catHex = new Array(numBins)
+  const catKey = new Array(numBins)
+  for (let i = 0; i < palette.length; i++) {
+    catKey[i] = palette[i].color >>> 0
+    catHex[i] = palette[i].hex || rgbaToHex(palette[i].rgba[0], palette[i].rgba[1], palette[i].rgba[2], palette[i].rgba[3])
+  }
+  if (hasOther) {
+    const oc = dataset.otherColor >>> 0
+    const or = unpackRgba(oc)
+    catKey[palette.length] = oc
+    catHex[palette.length] = rgbaToHex(or[0], or[1], or[2], or[3])
+  }
+
+  let info = null
+  const hexCache = new Map()
+  if (where) {
+    info = new QueryPointInfo(hexCache)
+  }
+
+  const x0 = worldRect ? worldRect.minX : -Infinity
+  const x1 = worldRect ? worldRect.maxX : Infinity
+  const y0 = worldRect ? worldRect.minY : -Infinity
+  const y1 = worldRect ? worldRect.maxY : Infinity
+  const cap = limit
+
+  if (where) {
+    for (let i = 0; i < n; i++) {
+      const c = cats[i]
+      if (allowed && !allowed[c]) continue
+      const x = pos[2 * i], y = pos[2 * i + 1]
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue
+      const o = 4 * i
+      const r = colors[o], g = colors[o + 1], b = colors[o + 2], a = colors[o + 3]
+      info.index = i
+      info.sourceIndex = origin ? origin[i] : i
+      info.x = x; info.y = y
+      info.category = c; info.cat = c
+      info.r = r; info.g = g; info.b = b; info.a = a
+      info.colorInt = packRgba(r, g, b, a)
+      info.categoryColor = catHex[c] || ""
+      info.categoryKey = catKey[c] || 0
+      if (!where(info)) continue
+      matchCounts[c]++
+      total++
+      if (total > offset && points.length < cap) {
+        const hex = cachedHex(hexCache, r, g, b, a)
+        points.push({
+          index: i, sourceIndex: origin ? origin[i] : i, x, y,
+          rgba: [r, g, b, a], color: hex, category: c,
+          r, g, b, a, colorInt: packRgba(r, g, b, a), hex,
+        })
+      }
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const c = cats[i]
+      if (allowed && !allowed[c]) continue
+      const x = pos[2 * i], y = pos[2 * i + 1]
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue
+      matchCounts[c]++
+      total++
+      if (total > offset && points.length < cap) {
+        const o = 4 * i
+        const r = colors[o], g = colors[o + 1], b = colors[o + 2], a = colors[o + 3]
+        const hex = cachedHex(hexCache, r, g, b, a)
+        points.push({
+          index: i, sourceIndex: origin ? origin[i] : i, x, y,
+          rgba: [r, g, b, a], color: hex, category: c,
+          r, g, b, a, colorInt: packRgba(r, g, b, a), hex,
+        })
+      }
+    }
+  }
+  return baseResult(points, total, matchCounts, n)
+}

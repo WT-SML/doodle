@@ -1,130 +1,167 @@
 // Doodle 2.0 — committed annotation shape layer (WebGL2).
 //
-// Scope: the *committed* non-point/point shapes that Doodle draws as static
-// annotations.  The editing layer (tempShape / hoverShape / anchors) is drawn
-// by doodle2/overlay.js (Canvas2D) and is NOT handled here.
+// Scope: the *committed* shapes that Doodle draws as static annotations.  The
+// editing layer (tempShape / hoverShape / anchors) is drawn by
+// doodle2/overlay.js (Canvas2D) and is NOT handled here.
 //
 // Supported committed shape types (v1 shape format: {id, type, pos, color}):
 //   rect, circle, ellipse, line, arrow_line, point,
 //   polygon, closed_path, path
 //
+// Stroke style (v1-aligned defaults; setStrokeStyle / getStrokeStyle):
+//   join: 'miter' | 'bevel' | 'round'      default 'miter'
+//   cap:  'butt'  | 'round'                default 'butt'
+//   miterLimit: number (>= 1)              default 10
+//   * polygon / closed_path: every vertex (incl. the closing vertex) is a join;
+//     polygon/closed_path have no caps.
+//   * path: interior vertices are joins; open ends use cap.
+//   * line: cap at both ends (join ignored).
+//   * arrow_line: shaft + 3-point arrow-head polyline [wing1, tip, wing2];
+//     join applies at the tip, cap applies to the wing ends and shaft start.
+//     Head geometry matches v1 generateArrowPath: axial 8.66 CSS px, half 5.
+//   * miter joins that exceed miterLimit fall back to bevel (per vertex, in the
+//     vertex shader, so shear/non-uniform cameras are handled exactly).
+//   * round joins are drawn as capsule/disk unions (same as before).
+//   * alpha < 1 strokes overlap at joins (alpha blending double-blends); v1
+//     committed colors are opaque, so this is only a caveat for translucent
+//     user colors.
+//
 // Rendering model
 // ---------------
-//  * rect / circle / ellipse / line / arrow_line / point  -> ONE instanced
-//    draw call of analytic SDFs in CSS pixels.
-//      - rect, ellipse: rounded-box / ellipse SDF; stroke is the |d| <= w/2
-//        band -> 2 CSS px screen-constant stroke at every zoom/rotation.
-//      - line, arrow_line: screen-space capsule SDF (round caps); arrow head
-//        is 8.66 CSS px axial / 5 CSS px half (matches v1 generateArrowPath
-//        which used 10/scale world units with a 30 deg half angle).
-//      - point: filled screen-space disc of radius pointRadius CSS px.
-//      - committed shapes are STROKE ONLY (fill alpha 0), like v1; points are
-//        the only filled primitive.
-//  * polygon / closed_path / path -> a separate instanced capsule layer, one
-//    capsule per edge.  polygon & closed_path add the closing edge; path is
-//    open.  Round joins and round caps are used (v1/Pixi used miter/butt by
-//    default -> see report for the visual difference).
-//  * camera: affine world(image px) -> CSS from cameraFromOsd
+//  * rect:       inverse affine -> world offset; per-axis screen gradient gives
+//                the CSS distance to the affine-mapped edges, max() -> sharp
+//                miter corners.  Stroke band |d| <= halfStroke.  Any affine.
+//  * circle / ellipse: inverse-affine to world normalised radial g, with a
+//                screen-gradient distance d = g / |grad_screen g| -> 2 CSS px
+//                stroke under arbitrary affine (shear/non-uniform/flip/rotate).
+//  * line:       butt -> oriented box SDF; round -> capsule SDF.
+//  * arrow_line: union SDF of shaft, two wing boxes/capsules, and the tip join
+//                (miter quad / bevel triangle / round disk).
+//  * point:      filled screen-space disc (radius pointRadius CSS).
+//  * polygon/closed_path/path: instanced screen-space stroke geometry.
+//      - butt-end edge rectangles (or capsules when join+cap are both round)
+//      - miter/bevel join polygons (convex plane SDF) or round join disks
+//      - round end caps as disks for open paths
+//    All path instances are uploaded once and drawn in ONE instanced call.
+//    Hidden + offscreen instances are collapsed in the vertex shader; hidden
+//    path shapes are a range bufferSubData of the 2-byte info attribute.
+//  * primitives: ONE instanced draw call; hidden + screen-AABB-offscreen
+//    instances are collapsed in the vertex shader (exact per-instance AABB;
+//    arrow quads are tight oriented quads around shaft+head).  Stats only:
+//    a CPU pass counts instances whose conservative world bounding circle may
+//    intersect the viewport (O(1) fast path when all anchors are inside an
+//    axis-aligned view) -> visiblePrimitiveInstances / culledPrimitiveInstances
+//    and lets the layer skip a fully-culled draw.  The GPU may draw slightly
+//    fewer than `visiblePrimitiveInstances` (never more).
+//  * camera: GENERAL affine world(image px) -> CSS:
 //      css = (m00*x + m01*y + tx, m10*x + m11*y + ty)
-//    with rotation and mirror supported.  SDF primitives are exact for
-//    similarities (OSD cameras) and for axis-aligned non-uniform scale; a
-//    sheared affine is not supported for SDF shape geometry (positions still
-//    follow the full matrix).
-//  * DPR: canvas backing = round(css * dpr); the shader evaluates SDFs in CSS
-//    px and uses `aa = 1 / (device px per CSS px)` -> a 1-device-px analytic
-//    coverage ramp at both DPR1 and DPR2.  A 2 CSS px stroke is 2 device px at
-//    DPR1 and 4 device px at DPR2.
-//  * hidden: setHidden(id, true) -> primitive instances carry a hidden flag
-//    (vertex shader collapses the quad; no fragments) and path ranges are
-//    skipped by the range merger.  Hidden shapes still count in shapeCount.
-//  * updates: primitive add/update/remove are O(1) bufferSubData edits
-//    (28 bytes/instance: 24 B geometry + 4 B rgba).  addShapes() batches all
-//    uploads into one range per buffer.  Path edge buffers are rebuilt on
-//    path add/update/remove (1k x 100 pt rebuild ~ a few ms) - hidden/culling
-//    only changes the draw ranges, never the buffers.
-//  * culling: path shapes are culled by their world AABB against the camera
-//    view AABB and merged into contiguous draw ranges (a single draw call when
-//    everything is visible; 2 for one hidden shape in the middle).  Primitive
-//    instances are not culled (they are tiny; avoids per-instance CPU work).
+//    rotation, mirror, non-uniform scale and shear are all supported.
+//  * DPR: canvas backing = round(css * dpr); shaders evaluate SDFs in CSS px
+//    and use aa = 1 / (device px per CSS px) -> 1 device px analytic AA ramp.
+//    A 2 CSS px stroke is 2 device px at DPR1 and 4 device px at DPR2.
+//  * instance layouts: primitives 24 B/instance (16 B pos + 8 B aux:
+//    [kind, hidden, 0, 0, rgba]); paths 30 B/instance (16 B pos + 8 B next +
+//    2 B info + 4 B color).
+//  * updates: primitive add/update/remove are O(1) bufferSubData edits;
+//    addShapes batches into one range per buffer.  Path add/update/remove and
+//    join/cap changes rebuild the path buffers once; hidden/miterLimit do not
+//    rebuild.  Camera changes never upload.
 //  * WebGL context loss: preventDefault + re-init + re-upload from CPU mirrors.
 //
 // Public API
 // ----------
-//   new ShapeRenderer(canvas, { strokeWidth = 2, pointRadius = 6, defaultColor = '#FF0000' })
+//   new ShapeRenderer(canvas, { strokeWidth = 2, pointRadius = 6,
+//                               join = 'miter', cap = 'butt', miterLimit = 10,
+//                               strokeStyle?: {join,cap,miterLimit},
+//                               defaultColor = '#FF0000' })
 //   resize(cssW, cssH, dpr)
-//   setCamera(cam)                 cameraFromOsd object (m00,m01,m10,m11,tx,ty)
+//   setCamera(cam)                  cameraFromOsd object (m00,m01,m10,m11,tx,ty)
+//   setStrokeStyle({join,cap,miterLimit})  -> normalized style
+//   getStrokeStyle()                -> {join,cap,miterLimit}  (+ strokeStyle getter)
 //   addShape(shape) / addShapes(shapes)
 //   updateShape(shape)
 //   removeShape(shapeOrId) / removeShapes(shapesOrIds)
 //   clear()
 //   setHidden(id, hidden)
 //   setStrokeWidth(px) / setPointRadius(px)
-//   render()                       draws a frame, returns getStats()
+//   render()                        draws a frame, returns getStats()
 //   getStats()
 //   destroy()
 //
 // IDs may be numbers or strings (internally String(id)).
+// Stats (LAST-FRAME unless noted): shapeCount / primitiveShapes / pathShapes /
+// hiddenCount / hiddenPrimitiveCount / primitiveInstances (non-hidden) /
+// primitiveInstancesTotal / visiblePrimitiveInstances (conservative bounding-
+// circle estimate) / culledPrimitiveInstances (non-hidden minus visible) /
+// pathInstancesTotal (edges+joins+caps) / pathEdgeInstancesTotal /
+// pathJoinInstancesTotal / pathInstances (= visible, shape-level AABB estimate)
+// / pathVertices / pathShapesDrawn / visiblePathInstances / visiblePathShapes /
+// culledPathInstances / hiddenPathInstances / drawCalls / lastRenderMs.
+// GPU culling is exact per instance; path visible stats are conservative
+// shape-level AABB sums (a partially visible shape contributes all its
+// instances).  bufferUploads / bytesUploaded / pathRebuilds are cumulative.
 
 import { colorToRgba } from "./color.js"
 import {
   AA_PAD,
   ARROW_HEAD_AXIAL,
   ARROW_HEAD_HALF,
-  PRIM_GEOM_FLOATS,
-  PRIM_GEOM_BYTES,
-  PRIM_COLOR_BYTES,
+  ARROW_HEAD_REACH,
   PRIM_INSTANCE_BYTES,
-  PATH_SEG_BYTES,
-  PATH_COLOR_BYTES,
   PATH_INSTANCE_BYTES,
   DEFAULT_COLOR,
+  DEFAULT_STROKE_STYLE,
+  normalizeStrokeStyle,
+  styleEquals,
   keyOf,
   isPrimitiveType,
   isPathType,
   shapeToPrimitive,
   extractPath,
-  writePathEdges,
+  pathInstanceCount,
+  writePathShape,
   readCamera,
   worldViewBounds,
   boundsIntersect,
 } from "./shape-utils.js"
 
 // ---------------------------------------------------------------------------
-// GLSL
+// GLSL — primitive layer (rect / circle / ellipse / line / arrow_line / point)
 // ---------------------------------------------------------------------------
 
 const PRIM_VERT = `#version 300 es
 precision highp float;
 
-layout(location = 0) in vec4 aP0;   // v1 pos (see shape-utils.js)
-layout(location = 1) in vec2 aInfo; // kind, hidden
+layout(location = 0) in vec4 aP0;   // v1 pos (x,y,w,h | cx,cy,r,_ | cx,cy,rx,ry | ax,ay,bx,by | cx,cy,_,_)
+layout(location = 1) in vec2 aInfo; // kind, hidden (u8 -> float)
 layout(location = 2) in vec4 aColor;
 
-uniform vec2 uM0;      // css.x = dot(uM0, world) + uT.x
-uniform vec2 uM1;      // css.y = dot(uM1, world) + uT.y
+uniform vec2 uM0;       // row 0 of camera: css.x = dot(uM0, world) + uT.x
+uniform vec2 uM1;       // row 1 of camera: css.y = dot(uM1, world) + uT.y
 uniform vec2 uT;
-uniform vec2 uScale;   // (sx, sy): CSS px per world px along world x / y
-uniform vec2 uRot;     // (cos, sin) of the world-x axis direction in CSS
 uniform vec2 uViewport; // CSS px
-uniform float uHalfStroke; // CSS px
+uniform float uHalfStroke;  // CSS px
 uniform float uPointRadius; // CSS px
+uniform float uMiterLimit;
+uniform float uJoinMode;    // 0 miter, 1 bevel, 2 round
+uniform float uCapRound;    // 0 butt, 1 round
 
 out vec2 vCss;
 flat out vec4 vA;
+flat out vec4 vB;
 flat out vec4 vColor;
 flat out float vKind;
 
 const float HEAD_AXIAL = ${ARROW_HEAD_AXIAL.toFixed(2)};
 const float HEAD_HALF = ${ARROW_HEAD_HALF.toFixed(2)};
+const float HEAD_REACH = ${ARROW_HEAD_REACH.toFixed(2)};
 const float AA_PAD = ${AA_PAD.toFixed(2)};
 
 vec2 toCss(vec2 w) { return vec2(dot(uM0, w), dot(uM1, w)) + uT; }
-vec2 rot2(vec2 p) { return vec2(uRot.x * p.x - uRot.y * p.y, uRot.y * p.x + uRot.x * p.y); }
 
 void main() {
   float kind = aInfo.x;
   if (aInfo.y > 0.5) {
-    // Hidden: collapse outside the clip volume (no fragments are produced).
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vKind = kind;
     return;
@@ -133,51 +170,120 @@ void main() {
   float pad = hs + AA_PAD;
   vec2 c01 = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
   vec2 p;
-  vec4 va;
+  vec4 va = vec4(0.0);
+  vec4 vb = vec4(0.0);
+  float outKind = kind;
+
   if (kind < 0.5) {
-    // rect: aP0 = x, y, w, h (world; normalised to w,h >= 0 by the builder)
-    vec2 centreLocal = aP0.xy + aP0.zw * 0.5;
-    vec2 c = toCss(centreLocal);
-    vec2 hh = aP0.zw * 0.5 * uScale;
-    p = c + rot2((c01 * 2.0 - 1.0) * (hh + pad));
-    va = vec4(c, hh);
+    // rect: exact affine image = convex quad from the 4 world corners.
+    vec2 cw = aP0.xy + aP0.zw * 0.5;
+    vec2 hw = abs(aP0.zw) * 0.5;
+    vec2 c = toCss(cw);
+    // exact screen AABB of the transformed rectangle
+    vec2 ex = vec2(abs(uM0.x) * hw.x + abs(uM0.y) * hw.y,
+                   abs(uM1.x) * hw.x + abs(uM1.y) * hw.y);
+    vec2 lo = c - ex - pad;
+    vec2 hi = c + ex + pad;
+    if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
+    p = mix(lo, hi, c01);
+    // screen centre + WORLD half extents; the fragment shader transforms the
+    // pixel back to world space (inverse affine) and normalises each axis by
+    // its screen gradient -> exact quad stroke band, O(1) math, any affine.
+    va = vec4(c, hw.x, hw.y);
+    outKind = 0.0;
   } else if (kind < 1.5) {
-    // circle / ellipse: aP0 = cx, cy, rx, ry
+    // circle / ellipse: affine image is an ellipse; AABB via the support function.
     vec2 c = toCss(aP0.xy);
-    vec2 rr = aP0.zw * uScale;
-    p = c + rot2((c01 * 2.0 - 1.0) * (rr + pad));
-    va = vec4(c, rr);
+    float rx = aP0.z;
+    float ry = aP0.w;
+    vec2 ex = vec2(sqrt((uM0.x * rx) * (uM0.x * rx) + (uM0.y * ry) * (uM0.y * ry)),
+                   sqrt((uM1.x * rx) * (uM1.x * rx) + (uM1.y * ry) * (uM1.y * ry)));
+    vec2 lo = c - ex - pad;
+    vec2 hi = c + ex + pad;
+    if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
+    p = mix(lo, hi, c01);
+    va = vec4(c, rx, ry); // screen center + WORLD radii (inverse affine in FS)
+    outKind = 1.0;
   } else if (kind < 2.5) {
-    // line: aP0 = x0, y0, x1, y1 (screen-space capsule)
+    // line: screen-space endpoints; butt box or round capsule
     vec2 a = toCss(aP0.xy);
     vec2 b = toCss(aP0.zw);
+    vec2 lo = min(a, b) - pad;
+    vec2 hi = max(a, b) + pad;
+    if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
     vec2 d = b - a;
     float len = length(d);
     vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
     vec2 nrm = vec2(-dir.y, dir.x);
-    float along = mix(-pad, len + pad, c01.x);
-    float across = mix(-pad, pad, c01.y);
+    float alongPad = (uCapRound > 0.5 ? hs : 0.0) + AA_PAD;
+    float along = mix(-alongPad, len + alongPad, c01.x);
+    float across = mix(-(hs + pad), hs + pad, c01.y);
     p = a + dir * along + nrm * across;
     va = vec4(a, b);
+    vb = vec4(dir, len, 0.0);
+    outKind = 2.0;
   } else if (kind < 3.5) {
-    // arrow_line: shaft + two head wings, head size screen-constant (v1-ish)
+    // arrow_line: shaft + (wing1 -> tip -> wing2) head; constant CSS geometry.
     vec2 a = toCss(aP0.xy);
     vec2 b = toCss(aP0.zw);
-    vec2 lo = min(a, b) - vec2(HEAD_AXIAL + pad);
-    vec2 hi = max(a, b) + vec2(HEAD_AXIAL + pad);
-    p = mix(lo, hi, c01);
+    float miterReach = (uJoinMode < 0.5) ? uMiterLimit * hs : 0.0;
+    float reach = max(HEAD_REACH + hs, miterReach) + AA_PAD;
+    vec2 lo = min(a, b) - reach;
+    vec2 hi = max(a, b) + reach;
+    if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
+    // Tight ORIENTED quad around the shaft + head (instead of the huge AABB):
+    // along: a's start cap .. b + miter/round tip; across: wing half + stroke.
+    vec2 ab = b - a;
+    float len = length(ab);
+    vec2 dir = len > 1e-4 ? ab / len : vec2(1.0, 0.0);
+    vec2 nrm = vec2(-dir.y, dir.x);
+    vec2 mid = (a + b) * 0.5;
+    float startPad = (uCapRound > 0.5 ? hs : 0.0) + AA_PAD;
+    float endPad = max((uJoinMode < 0.5) ? uMiterLimit * hs : 0.0, hs) + AA_PAD;
+    float acrossPad = HEAD_HALF + hs + AA_PAD;
+    float along = mix(-len * 0.5 - startPad, len * 0.5 + endPad, c01.x);
+    float across = mix(-acrossPad, acrossPad, c01.y);
+    p = mid + dir * along + nrm * across;
     va = vec4(a, b);
+    vb = vec4(dir, len, 0.0);
+    outKind = 3.0;
   } else {
-    // point: filled disc of radius pointRadius CSS px
+    // point: filled screen-space disc, radius pointRadius CSS.
     vec2 c = toCss(aP0.xy);
     float r = uPointRadius;
-    p = c + (c01 * 2.0 - 1.0) * (r + pad);
+    vec2 lo = c - vec2(r + AA_PAD);
+    vec2 hi = c + vec2(r + AA_PAD);
+    if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
+    p = mix(lo, hi, c01);
     va = vec4(c, r, r);
+    outKind = 4.0;
   }
+
   vCss = p;
   vA = va;
+  vB = vb;
   vColor = aColor;
-  vKind = kind;
+  vKind = outKind;
   gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
 }
 `
@@ -187,32 +293,26 @@ precision highp float;
 
 in vec2 vCss;
 flat in vec4 vA;
+flat in vec4 vB;
 flat in vec4 vColor;
 flat in float vKind;
 
-uniform float uDpr;       // device px per CSS px (actual canvas.width / cssW)
-uniform float uHalfStroke; // CSS px
-uniform vec2 uRot;        // (cos, sin) camera rotation
+uniform float uDpr;
+uniform float uHalfStroke;
+uniform float uMiterLimit;
+uniform float uJoinMode; // 0 miter, 1 bevel, 2 round
+uniform float uCapRound; // 0 butt, 1 round
+uniform vec2 uInv0;      // inverse 2x2 row 0: world.x = dot(uInv0, screenDelta)
+uniform vec2 uInv1;      // inverse 2x2 row 1
+uniform vec2 uRectIG;    // (1/|grad_screen world.x|, 1/|grad_screen world.y|) for rects
 
 out vec4 outColor;
 
 const float HEAD_AXIAL = ${ARROW_HEAD_AXIAL.toFixed(2)};
 const float HEAD_HALF = ${ARROW_HEAD_HALF.toFixed(2)};
+const float HEAD_REACH = ${ARROW_HEAD_REACH.toFixed(2)};
 
-float sdRoundBox(vec2 p, vec2 b) {
-  vec2 q = abs(p) - b;
-  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0));
-}
-
-// Inigo Quilez's ellipse distance approximation (accurate near the boundary,
-// which is the only place the 2px stroke band evaluates it).  rx == ry reduces
-// exactly to length(p) - r, so circles share this path.
-float sdEllipseApprox(vec2 p, vec2 ab) {
-  float k0 = length(p / ab);
-  float k1 = length(p / (ab * ab));
-  if (k1 < 1e-6) return -min(ab.x, ab.y);
-  return k0 * (k0 - 1.0) / k1;
-}
+float cross2(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
 
 float sdSegment(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
@@ -220,44 +320,189 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
   return length(pa - ba * h);
 }
 
+float sdBox2(vec2 p, vec2 halfSize) {
+  vec2 q = abs(p) - halfSize;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+// Oriented butt-ended box around the segment a->b (half width hs).
+float sdSegmentBox(vec2 p, vec2 a, vec2 b, float hs) {
+  vec2 t = b - a;
+  float l = length(t);
+  vec2 u = l > 1e-4 ? t / l : vec2(1.0, 0.0);
+  vec2 n = vec2(-u.y, u.x);
+  vec2 r = p - a;
+  return sdBox2(vec2(dot(r, u) - l * 0.5, dot(r, n)), vec2(l * 0.5, hs));
+}
+
+// Signed plane distance for one edge; outward = right normal when sgn > 0.
+float planeEdge(vec2 p, vec2 a, vec2 b, float sgn) {
+  vec2 t = b - a;
+  float l = length(t);
+  if (l < 1e-6) return -1e9;
+  vec2 n = sgn > 0.0 ? vec2(t.y, -t.x) / l : vec2(-t.y, t.x) / l;
+  return dot(n, p - a);
+}
+
+// Convex-polygon pseudo-SDF (max outward plane distance): exact zero set, unit
+// gradient near every edge -> correct 1-device-px AA band; miter corners are
+// naturally sharp.  Positive outside, negative inside.
+float sdConvex4(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d) {
+  float area = cross2(b - a, c - a) + cross2(c - a, d - a);
+  float sgn = area >= 0.0 ? 1.0 : -1.0;
+  float dist = planeEdge(p, a, b, sgn);
+  dist = max(dist, planeEdge(p, b, c, sgn));
+  dist = max(dist, planeEdge(p, c, d, sgn));
+  dist = max(dist, planeEdge(p, d, a, sgn));
+  return dist;
+}
+
+float sdTriangle(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float area = cross2(b - a, c - a);
+  float sgn = area >= 0.0 ? 1.0 : -1.0;
+  float dist = planeEdge(p, a, b, sgn);
+  dist = max(dist, planeEdge(p, b, c, sgn));
+  dist = max(dist, planeEdge(p, c, a, sgn));
+  return dist;
+}
+
+// Specialised join SDFs: the two base edges (a->b, d->a / c->a) have length
+// uHalfStroke, so only the miter arms (2) / bevel hypotenuse (1) need a sqrt.
+float sdJoinMiter(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d) {
+  float area = cross2(b - a, c - a) + cross2(c - a, d - a);
+  float sg = area >= 0.0 ? 1.0 : -1.0;
+  float hs = max(uHalfStroke, 1e-6);
+  vec2 t0 = b - a;
+  float dist = dot(vec2(t0.y, -t0.x) * (sg / hs), p - a);
+  vec2 e1 = c - b;
+  float l1 = length(e1);
+  dist = max(dist, dot(vec2(e1.y, -e1.x) * (sg / max(l1, 1e-6)), p - b));
+  vec2 e2 = d - c;
+  float l2 = length(e2);
+  dist = max(dist, dot(vec2(e2.y, -e2.x) * (sg / max(l2, 1e-6)), p - c));
+  vec2 t3 = a - d;
+  dist = max(dist, dot(vec2(t3.y, -t3.x) * (sg / hs), p - d));
+  return dist;
+}
+
+float sdJoinBevel(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float area = cross2(b - a, c - a);
+  float sg = area >= 0.0 ? 1.0 : -1.0;
+  float hs = max(uHalfStroke, 1e-6);
+  vec2 t0 = b - a;
+  float dist = dot(vec2(t0.y, -t0.x) * (sg / hs), p - a);
+  vec2 e1 = c - b;
+  float l1 = length(e1);
+  dist = max(dist, dot(vec2(e1.y, -e1.x) * (sg / max(l1, 1e-6)), p - b));
+  vec2 t2 = a - c;
+  dist = max(dist, dot(vec2(t2.y, -t2.x) * (sg / hs), p - c));
+  return dist;
+}
+
 void main() {
   int k = int(vKind + 0.5);
-  vec2 rel = vCss - vA.xy;
-  float aa = 1.0 / uDpr; // one device pixel ramp, expressed in CSS px
   float hs = uHalfStroke;
+  float aa = 1.0 / uDpr;
   float cov = 0.0;
+  vec2 rel = vCss - vA.xy;
 
   if (k == 0) {
-    // rect: un-rotate into the shape's world-aligned frame
-    vec2 q = vec2(uRot.x * rel.x + uRot.y * rel.y, -uRot.y * rel.x + uRot.x * rel.y);
-    float d = sdRoundBox(q, vA.zw);
+    // rect: inverse affine -> world offset; per-axis screen gradient gives the
+    // exact CSS distance to the (affine-mapped) edges; max() = miter corners.
+    vec2 q = vec2(uInv0.x * rel.x + uInv0.y * rel.y, uInv1.x * rel.x + uInv1.y * rel.y);
+    float d = max((abs(q.x) - vA.z) * uRectIG.x, (abs(q.y) - vA.w) * uRectIG.y);
     if (hs > 0.0) cov = clamp(0.5 - (abs(d) - hs) / aa, 0.0, 1.0);
   } else if (k == 1) {
-    if (vA.z < 1e-3 || vA.w < 1e-3) discard;
-    vec2 q = vec2(uRot.x * rel.x + uRot.y * rel.y, -uRot.y * rel.x + uRot.x * rel.y);
-    float d = sdEllipseApprox(q, vA.zw);
-    if (hs > 0.0) cov = clamp(0.5 - (abs(d) - hs) / aa, 0.0, 1.0);
-  } else if (k == 2) {
-    if (hs > 0.0) {
-      float d = sdSegment(vCss, vA.xy, vA.zw);
-      cov = clamp(0.5 - (d - hs) / aa, 0.0, 1.0);
+    // ellipse/circle: inverse affine -> world normalised gradient distance
+    vec2 ab = vA.zw;
+    float rx = max(ab.x, 1e-4);
+    float ry = max(ab.y, 1e-4);
+    vec2 q = vec2(uInv0.x * rel.x + uInv0.y * rel.y, uInv1.x * rel.x + uInv1.y * rel.y);
+    vec2 s = vec2(q.x / rx, q.y / ry);
+    float rho = length(s);
+    if (rho > 1e-5 && hs > 0.0) {
+      // d = g / |grad_screen g|, computed as (rho-1)*rho / |Minv^T * (q/r^2)|
+      vec2 q2 = vec2(q.x / (rx * rx), q.y / (ry * ry));
+      vec2 h = vec2(uInv0.x * q2.x + uInv1.x * q2.y, uInv0.y * q2.x + uInv1.y * q2.y);
+      float d = (rho - 1.0) * rho / max(length(h), 1e-9);
+      cov = clamp(0.5 - (abs(d) - hs) / aa, 0.0, 1.0);
     }
-  } else if (k == 3) {
+  } else if (k == 2) {
+    // line
     if (hs > 0.0) {
       vec2 a = vA.xy;
       vec2 b = vA.zw;
-      vec2 ab = b - a;
-      float len = length(ab);
-      vec2 dir = len > 1e-4 ? ab / len : vec2(1.0, 0.0);
+      if (uCapRound > 0.5) {
+        cov = clamp(0.5 - (sdSegment(vCss, a, b) - hs) / aa, 0.0, 1.0);
+      } else {
+        vec2 dir = vB.xy;
+        float len = vB.z;
+        vec2 nrm = vec2(-dir.y, dir.x);
+        vec2 r = vCss - a;
+        float d = sdBox2(vec2(dot(r, dir) - len * 0.5, dot(r, nrm)), vec2(len * 0.5, hs));
+        cov = clamp(0.5 - d / aa, 0.0, 1.0);
+      }
+    }
+  } else if (k == 3) {
+    // arrow_line: shaft + wing boxes + tip join (+ round caps)
+    if (hs > 0.0) {
+      vec2 a = vA.xy;
+      vec2 b = vA.zw;
+      vec2 dir = vB.xy;
+      float len = vB.z;
       vec2 nrm = vec2(-dir.y, dir.x);
-      vec2 w1 = b - dir * HEAD_AXIAL + nrm * HEAD_HALF;
-      vec2 w2 = b - dir * HEAD_AXIAL - nrm * HEAD_HALF;
-      float d = sdSegment(vCss, a, b);
-      d = min(d, min(sdSegment(vCss, b, w1), sdSegment(vCss, b, w2)));
-      cov = clamp(0.5 - (d - hs) / aa, 0.0, 1.0);
+      vec2 w1 = b - dir * HEAD_AXIAL - nrm * HEAD_HALF;
+      vec2 w2 = b - dir * HEAD_AXIAL + nrm * HEAD_HALF;
+      // |b - w1| = |w2 - b| = HEAD_REACH (10) exactly -> unit directions w/o sqrt
+      vec2 u1 = (b - w1) * (1.0 / HEAD_REACH);
+      vec2 u2 = (w2 - b) * (1.0 / HEAD_REACH);
+      vec2 nn1 = vec2(-u1.y, u1.x);
+      vec2 nn2 = vec2(-u2.y, u2.x);
+
+      float dmin;
+      if (uCapRound > 0.5) dmin = sdSegment(vCss, a, b) - hs;
+      else {
+        vec2 r = vCss - a;
+        dmin = sdBox2(vec2(dot(r, dir) - len * 0.5, dot(r, nrm)), vec2(len * 0.5, hs));
+      }
+
+      // wing rectangles (butt ends, half length 5) — join polygon fills the tip
+      {
+        vec2 r = vCss - w1;
+        dmin = min(dmin, sdBox2(vec2(dot(r, u1) - 5.0, dot(r, nn1)), vec2(5.0, hs)));
+      }
+      {
+        vec2 r = vCss - b;
+        dmin = min(dmin, sdBox2(vec2(dot(r, u2) - 5.0, dot(r, nn2)), vec2(5.0, hs)));
+      }
+
+      if (uJoinMode > 1.5) {
+        dmin = min(dmin, length(vCss - b) - hs);
+      } else {
+        float cr = u1.x * u2.y - u1.y * u2.x;
+        vec2 n1 = cr > 0.0 ? vec2(u1.y, -u1.x) : vec2(-u1.y, u1.x);
+        vec2 n2 = cr > 0.0 ? vec2(u2.y, -u2.x) : vec2(-u2.y, u2.x);
+        float dn = dot(n1, n2);
+        vec2 pA = b + n1 * hs;
+        vec2 pB = b + n2 * hs;
+        float cosHalf = sqrt(max(0.5 * (1.0 + dn), 1e-8));
+        float ratio = 1.0 / cosHalf;
+        bool useMiter = (uJoinMode < 0.5) && (ratio <= uMiterLimit);
+        if (useMiter) {
+          vec2 M = b + (n1 + n2) * hs / max(1.0 + dn, 1e-3);
+          dmin = min(dmin, sdJoinMiter(vCss, b, pA, M, pB));
+        } else {
+          dmin = min(dmin, sdJoinBevel(vCss, b, pA, pB));
+        }
+      }
+
+      if (uCapRound > 0.5) {
+        dmin = min(dmin, min(length(vCss - w1) - hs, length(vCss - w2) - hs));
+      }
+      cov = clamp(0.5 - dmin / aa, 0.0, 1.0);
     }
   } else {
-    // point: filled disc (radius is screen-constant, AA is analytic)
+    // point: filled screen-space disc
     float d = length(rel) - vA.z;
     cov = clamp(0.5 - d / aa, 0.0, 1.0);
   }
@@ -268,38 +513,176 @@ void main() {
 }
 `
 
+// ---------------------------------------------------------------------------
+// GLSL — path layer (one instanced quad per edge / join / disk)
+// ---------------------------------------------------------------------------
+
 const PATH_VERT = `#version 300 es
 precision highp float;
 
-layout(location = 0) in vec4 aSeg;   // world x0, y0, x1, y1
-layout(location = 1) in vec4 aColor;
+layout(location = 0) in vec4 aP0;   // edge: a.xy,b.zw | join: prev.xy,cur.zw | disk: c.xy
+layout(location = 1) in vec2 aNext; // join: next.xy
+layout(location = 2) in vec2 aInfo; // kind, hidden
+layout(location = 3) in vec4 aColor;
 
 uniform vec2 uM0;
 uniform vec2 uM1;
 uniform vec2 uT;
 uniform vec2 uViewport;
 uniform float uHalfStroke;
+uniform float uMiterLimit;
+uniform float uJoinMode; // 0 miter, 1 bevel, 2 round
 
 out vec2 vCss;
 flat out vec4 vA;
+flat out vec4 vB;
 flat out vec4 vColor;
+flat out float vKind;
+flat out vec4 vD;
 
 const float AA_PAD = ${AA_PAD.toFixed(2)};
 
+vec2 toCss(vec2 w) { return vec2(dot(uM0, w), dot(uM1, w)) + uT; }
+
 void main() {
+  float kind = aInfo.x;
+  if (aInfo.y > 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vKind = kind;
+    return;
+  }
   vec2 c01 = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
-  vec2 a = vec2(dot(uM0, aSeg.xy), dot(uM1, aSeg.xy)) + uT;
-  vec2 b = vec2(dot(uM0, aSeg.zw), dot(uM1, aSeg.zw)) + uT;
-  vec2 d = b - a;
-  float len = length(d);
-  vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
-  vec2 nrm = vec2(-dir.y, dir.x);
-  float pad = uHalfStroke + AA_PAD;
-  float along = mix(-pad, len + pad, c01.x);
-  float across = mix(-pad, pad, c01.y);
-  vec2 p = a + dir * along + nrm * across;
+  float hs = uHalfStroke;
+  float pad = hs + AA_PAD;
+  vec2 p;
+
+  if (kind < 1.5) {
+    // edge rectangle (kind 0) / capsule (kind 1)
+    vec2 a = toCss(aP0.xy);
+    vec2 b = toCss(aP0.zw);
+    float reach = hs + AA_PAD;
+    vec2 lo = min(a, b) - reach;
+    vec2 hi = max(a, b) + reach;
+    if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
+    vec2 d = b - a;
+    float len = length(d);
+    vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+    vec2 nrm = vec2(-dir.y, dir.x);
+    // Butt rectangle: the band ends exactly at the endpoints, so the quad only
+    // needs AA_PAD past each end (round capsules extend hs further).
+    float alongPad = kind < 0.5 ? AA_PAD : (hs + AA_PAD);
+    float along = mix(-alongPad, len + alongPad, c01.x);
+    float across = mix(-(hs + AA_PAD), hs + AA_PAD, c01.y);
+    p = a + dir * along + nrm * across;
+    vCss = p;
+    vA = vec4(a, b);
+    vB = vec4(0.0);
+    vD = vec4(dir, len, 0.0);
+    vKind = kind;
+    vColor = aColor;
+    gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
+    return;
+  }
+
+  if (kind < 2.5) {
+    // disk (round join / round cap)
+    vec2 c = toCss(aP0.xy);
+    float r = hs + pad;
+    if (c.x + r < 0.0 || c.x - r > uViewport.x || c.y + r < 0.0 || c.y - r > uViewport.y) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = kind;
+      return;
+    }
+    p = c + (c01 * 2.0 - 1.0) * r;
+    vCss = p;
+    vA = vec4(c, hs, 0.0);
+    vB = vec4(0.0);
+    vD = vec4(0.0);
+    vKind = 2.0;
+    vColor = aColor;
+    gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
+    return;
+  }
+
+  // join (miter or bevel; miter limit decided in screen space)
+  vec2 prev = toCss(aP0.xy);
+  vec2 cur = toCss(aP0.zw);
+  vec2 next = toCss(aNext.xy);
+  vec2 d1 = cur - prev;
+  vec2 d2 = next - cur;
+  float l1 = length(d1);
+  float l2 = length(d2);
+  vec2 u1 = l1 > 1e-5 ? d1 / l1 : vec2(1.0, 0.0);
+  vec2 u2 = l2 > 1e-5 ? d2 / l2 : vec2(1.0, 0.0);
+  float cr = u1.x * u2.y - u1.y * u2.x;
+  float dt = dot(u1, u2);
+  if (abs(cr) < 1e-5 && dt > 0.0) {
+    // straight in screen space: butt ends meet; nothing to fill
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vKind = 3.0;
+    return;
+  }
+  if (dt < -0.99) {
+    // hairpin: fall back to a round join disk
+    float rr = hs + pad;
+    if (cur.x + rr < 0.0 || cur.x - rr > uViewport.x || cur.y + rr < 0.0 || cur.y - rr > uViewport.y) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vKind = 2.0;
+      return;
+    }
+    p = cur + (c01 * 2.0 - 1.0) * rr;
+    vCss = p;
+    vA = vec4(cur, hs, 0.0);
+    vB = vec4(0.0);
+    vD = vec4(0.0);
+    vKind = 2.0;
+    vColor = aColor;
+    gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
+    return;
+  }
+  vec2 n1 = cr > 0.0 ? vec2(u1.y, -u1.x) : vec2(-u1.y, u1.x);
+  vec2 n2 = cr > 0.0 ? vec2(u2.y, -u2.x) : vec2(-u2.y, u2.x);
+  float dn = dot(n1, n2);
+  vec2 pA = cur + n1 * hs;
+  vec2 pB = cur + n2 * hs;
+  float cosHalf = sqrt(max(0.5 * (1.0 + dn), 1e-8));
+  float ratio = 1.0 / cosHalf;
+  bool useMiter = (uJoinMode < 0.5) && (ratio <= uMiterLimit);
+  vec2 M = cur;
+  if (useMiter) {
+    M = cur + (n1 + n2) * hs / max(1.0 + dn, 1e-3);
+  }
+  // Tight screen AABB of the join polygon (+ AA_PAD) — a long miter spike only
+  // covers its actual (thin) area instead of a big square around the vertex.
+  vec2 lo = min(min(cur, pA), pB);
+  vec2 hi = max(max(cur, pA), pB);
+  if (useMiter) {
+    lo = min(lo, M);
+    hi = max(hi, M);
+  }
+  lo -= AA_PAD;
+  hi += AA_PAD;
+  if (lo.x > uViewport.x || hi.x < 0.0 || lo.y > uViewport.y || hi.y < 0.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vKind = useMiter ? 4.0 : 3.0;
+    return;
+  }
+  p = mix(lo, hi, c01);
   vCss = p;
-  vA = vec4(a, b);
+  if (useMiter) {
+    vA = vec4(pA, M);
+    vB = vec4(pB, cur);
+    vKind = 4.0;
+  } else {
+    vA = vec4(pA, cur);
+    vB = vec4(pB, 0.0, 0.0);
+    vKind = 3.0;
+  }
+  vD = vec4(0.0);
   vColor = aColor;
   gl_Position = vec4(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0, 0.0, 1.0);
 }
@@ -310,11 +693,16 @@ precision highp float;
 
 in vec2 vCss;
 flat in vec4 vA;
+flat in vec4 vB;
 flat in vec4 vColor;
+flat in float vKind;
+flat in vec4 vD;
 
 uniform float uDpr;
 uniform float uHalfStroke;
 out vec4 outColor;
+
+float cross2(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
 
 float sdSegment(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
@@ -322,16 +710,113 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
   return length(pa - ba * h);
 }
 
+float sdBox2(vec2 p, vec2 halfSize) {
+  vec2 q = abs(p) - halfSize;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+float planeEdge(vec2 p, vec2 a, vec2 b, float sgn) {
+  vec2 t = b - a;
+  float l = length(t);
+  if (l < 1e-6) return -1e9;
+  vec2 n = sgn > 0.0 ? vec2(t.y, -t.x) / l : vec2(-t.y, t.x) / l;
+  return dot(n, p - a);
+}
+
+float sdConvex4(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d) {
+  float area = cross2(b - a, c - a) + cross2(c - a, d - a);
+  float sgn = area >= 0.0 ? 1.0 : -1.0;
+  float dist = planeEdge(p, a, b, sgn);
+  dist = max(dist, planeEdge(p, b, c, sgn));
+  dist = max(dist, planeEdge(p, c, d, sgn));
+  dist = max(dist, planeEdge(p, d, a, sgn));
+  return dist;
+}
+
+float sdTriangle(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float area = cross2(b - a, c - a);
+  float sgn = area >= 0.0 ? 1.0 : -1.0;
+  float dist = planeEdge(p, a, b, sgn);
+  dist = max(dist, planeEdge(p, b, c, sgn));
+  dist = max(dist, planeEdge(p, c, a, sgn));
+  return dist;
+}
+
+// Specialised join SDFs: the two base edges (a->b, d->a / c->a) have length
+// uHalfStroke, so only the miter arms (2) / bevel hypotenuse (1) need a sqrt.
+float sdJoinMiter(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d) {
+  float area = cross2(b - a, c - a) + cross2(c - a, d - a);
+  float sg = area >= 0.0 ? 1.0 : -1.0;
+  float hs = max(uHalfStroke, 1e-6);
+  vec2 t0 = b - a;
+  float dist = dot(vec2(t0.y, -t0.x) * (sg / hs), p - a);
+  vec2 e1 = c - b;
+  float l1 = length(e1);
+  dist = max(dist, dot(vec2(e1.y, -e1.x) * (sg / max(l1, 1e-6)), p - b));
+  vec2 e2 = d - c;
+  float l2 = length(e2);
+  dist = max(dist, dot(vec2(e2.y, -e2.x) * (sg / max(l2, 1e-6)), p - c));
+  vec2 t3 = a - d;
+  dist = max(dist, dot(vec2(t3.y, -t3.x) * (sg / hs), p - d));
+  return dist;
+}
+
+float sdJoinBevel(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float area = cross2(b - a, c - a);
+  float sg = area >= 0.0 ? 1.0 : -1.0;
+  float hs = max(uHalfStroke, 1e-6);
+  vec2 t0 = b - a;
+  float dist = dot(vec2(t0.y, -t0.x) * (sg / hs), p - a);
+  vec2 e1 = c - b;
+  float l1 = length(e1);
+  dist = max(dist, dot(vec2(e1.y, -e1.x) * (sg / max(l1, 1e-6)), p - b));
+  vec2 t2 = a - c;
+  dist = max(dist, dot(vec2(t2.y, -t2.x) * (sg / hs), p - c));
+  return dist;
+}
+
 void main() {
   if (uHalfStroke <= 0.0) discard;
-  float d = sdSegment(vCss, vA.xy, vA.zw);
+  int k = int(vKind + 0.5);
+  float hs = uHalfStroke;
   float aa = 1.0 / uDpr;
-  float cov = clamp(0.5 - (d - uHalfStroke) / aa, 0.0, 1.0);
+  float d;
+
+  if (k == 0) {
+    // butt-end edge rectangle
+    vec2 a = vA.xy;
+    vec2 u = vD.xy;
+    float len = vD.z;
+    vec2 n = vec2(-u.y, u.x);
+    vec2 r = vCss - a;
+    d = sdBox2(vec2(dot(r, u) - len * 0.5, dot(r, n)), vec2(len * 0.5, hs));
+  } else if (k == 1) {
+    d = sdSegment(vCss, vA.xy, vA.zw) - hs;
+  } else if (k == 2) {
+    d = length(vCss - vA.xy) - vA.z;
+  } else if (k == 3) {
+    // bevel triangle: [cur, pA, pB]
+    d = sdJoinBevel(vCss, vA.zw, vA.xy, vB.xy);
+  } else {
+    // miter quad: [cur, pA, M, pB]
+    d = sdJoinMiter(vCss, vB.zw, vA.xy, vA.zw, vB.xy);
+  }
+
+  float cov = clamp(0.5 - d / aa, 0.0, 1.0);
   if (cov < 0.002) discard;
   float a = vColor.a * cov;
   outColor = vec4(vColor.rgb * a, a);
 }
 `
+
+const PRIM_UNIFORMS = [
+  "uM0", "uM1", "uT", "uViewport", "uHalfStroke", "uPointRadius", "uMiterLimit", "uJoinMode", "uCapRound",
+  "uDpr", "uInv0", "uInv1", "uRectIG",
+]
+const PATH_UNIFORMS = ["uM0", "uM1", "uT", "uViewport", "uHalfStroke", "uMiterLimit", "uJoinMode", "uDpr"]
+
+const IDENTITY_CAMERA = { m00: 1, m01: 0, m10: 0, m11: 1, tx: 0, ty: 0 }
+const JOIN_MODE = { miter: 0, bevel: 1, round: 2 }
 
 function round3(x) {
   return Math.round(x * 1000) / 1000
@@ -370,11 +855,6 @@ function linkProgram(gl, vsSrc, fsSrc, uniformNames) {
   return { prog, u }
 }
 
-const PRIM_UNIFORMS = ["uM0", "uM1", "uT", "uScale", "uRot", "uViewport", "uHalfStroke", "uPointRadius", "uDpr"]
-const PATH_UNIFORMS = ["uM0", "uM1", "uT", "uViewport", "uHalfStroke", "uDpr"]
-
-const IDENTITY_CAMERA = { m00: 1, m01: 0, m10: 0, m11: 1, tx: 0, ty: 0 }
-
 export class ShapeRenderer {
   constructor(canvas, options = {}) {
     if (!canvas) throw new Error("ShapeRenderer: a canvas is required")
@@ -387,6 +867,15 @@ export class ShapeRenderer {
     this._halfStroke = this._strokeWidth / 2
     this._defaultColor = options.defaultColor || DEFAULT_COLOR
 
+    const styleRaw = { ...(options.strokeStyle && typeof options.strokeStyle === "object" ? options.strokeStyle : {}) }
+    if (options.join !== undefined) styleRaw.join = options.join
+    if (options.cap !== undefined) styleRaw.cap = options.cap
+    if (options.miterLimit !== undefined) styleRaw.miterLimit = options.miterLimit
+    this._style = normalizeStrokeStyle(styleRaw, DEFAULT_STROKE_STYLE)
+    this._join = this._style.join
+    this._cap = this._style.cap
+    this._miterLimit = this._style.miterLimit
+
     this._cssW = 0
     this._cssH = 0
     this._dpr = 1
@@ -397,20 +886,30 @@ export class ShapeRenderer {
     this._shapes = new Map() // key -> record
     this._slotToRecord = [] // primitive slot -> record (dense 0..primCount-1)
     this._primCount = 0
-    this._pathRecords = [] // path shapes in insertion order (contiguous edge ranges)
+    this._pathRecords = [] // path shapes in insertion order (contiguous instance ranges)
     this._hiddenCount = 0
     this._hiddenPrimCount = 0
 
-    // primitive CPU mirrors / GPU capacities
+    // primitive GPU mirrors / capacity: 24 B per instance
     this._primCap = 0
-    this._primGeom = new Float32Array(0) // 6 floats / instance: x0,y0,x1,y1,kind,hidden
-    this._primColor = new Uint8Array(0) // 4 bytes / instance
+    this._primPos = new Float32Array(0) // 4 floats: x0,y0,x1,y1
+    this._primAux = new Uint8Array(0) // 8 bytes: kind, hidden, 0, 0, r, g, b, a
+    // CPU-only conservative bounding circles (cx, cy, R world) for cheap
+    // viewport-visibility statistics; never uploaded to the GPU.
+    this._primCircle = new Float32Array(0)
+    this._primCirclesDirty = false
+    this._primAnchorBounds = null // [minX,minY,maxX,maxY] of interior anchors (world)
+    this._hiddenPathInstTotal = 0
 
-    // path CPU mirrors / GPU capacities
+    // path GPU mirrors / capacity: 30 B per instance
     this._pathCap = 0
-    this._pathEnd = new Float32Array(0) // 4 floats / edge
-    this._pathCol = new Uint8Array(0) // 4 bytes / edge
-    this._pathEdgeCount = 0
+    this._pathPos = new Float32Array(0) // 4 floats: a.xy,b.zw | prev.xy,cur.zw | c.xy
+    this._pathNext = new Float32Array(0) // 2 floats: next.xy
+    this._pathInfo = new Uint8Array(0) // 2 bytes: kind, hidden
+    this._pathColor = new Uint8Array(0) // 4 bytes: rgba
+    this._pathInstCount = 0
+    this._pathEdgeInstTotal = 0
+    this._pathJoinInstTotal = 0
 
     // accounting
     this._bufferUploads = 0
@@ -427,10 +926,18 @@ export class ShapeRenderer {
       hiddenPrimitiveCount: 0,
       primitiveInstances: 0,
       primitiveInstancesTotal: 0,
+      visiblePrimitiveInstances: 0,
+      culledPrimitiveInstances: 0,
       pathInstances: 0,
       pathVertices: 0,
       pathInstancesTotal: 0,
+      pathEdgeInstancesTotal: 0,
+      pathJoinInstancesTotal: 0,
       pathShapesDrawn: 0,
+      visiblePathInstances: 0,
+      visiblePathShapes: 0,
+      culledPathInstances: 0,
+      hiddenPathInstances: 0,
       drawCalls: 0,
       gpuBytes: 0,
       bufferUploads: 0,
@@ -440,6 +947,9 @@ export class ShapeRenderer {
       lastPathRebuildMs: 0,
       strokeWidth: this._strokeWidth,
       pointRadius: this._pointRadius,
+      join: this._join,
+      cap: this._cap,
+      miterLimit: this._miterLimit,
       dpr: 1,
       cssW: 0,
       cssH: 0,
@@ -500,39 +1010,48 @@ export class ShapeRenderer {
       gl.bufferData(gl.ARRAY_BUFFER, 0, gl.DYNAMIC_DRAW)
       return b
     }
-    this._primGeomBuf = makeBuf()
-    this._primColorBuf = makeBuf()
-    this._pathSegBuf = makeBuf()
+    this._primPosBuf = makeBuf()
+    this._primAuxBuf = makeBuf()
+    this._pathPosBuf = makeBuf()
+    this._pathNextBuf = makeBuf()
+    this._pathInfoBuf = makeBuf()
     this._pathColorBuf = makeBuf()
 
-    // primitive VAO: aP0 (vec4, 24B stride, offset 0), aInfo (vec2, offset 16),
-    // aColor (RGBA u8, 4B stride) — 28 B / instance.
+    // --- primitive VAO: pos (vec4 f32, 16 B stride) + aux (kind/hidden u8×2, rgba u8×4; 8 B stride) ---
     const primVao = gl.createVertexArray()
     gl.bindVertexArray(primVao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._primGeomBuf)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._primPosBuf)
     gl.enableVertexAttribArray(0)
-    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, PRIM_GEOM_BYTES, 0)
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0)
     gl.vertexAttribDivisor(0, 1)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._primAuxBuf)
     gl.enableVertexAttribArray(1)
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, PRIM_GEOM_BYTES, 16)
+    gl.vertexAttribPointer(1, 2, gl.UNSIGNED_BYTE, false, 8, 0) // kind, hidden (0..255 as float)
     gl.vertexAttribDivisor(1, 1)
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._primColorBuf)
     gl.enableVertexAttribArray(2)
-    gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, PRIM_COLOR_BYTES, 0)
+    gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 8, 4) // rgba
     gl.vertexAttribDivisor(2, 1)
     this._primVao = primVao
 
-    // path VAO: aSeg (vec4, 16B stride), aColor (RGBA u8, 4B stride).
+    // --- path VAO: pos(16B) + next(8B) + info(2B) + color(4B) ---
     const pathVao = gl.createVertexArray()
     gl.bindVertexArray(pathVao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._pathSegBuf)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._pathPosBuf)
     gl.enableVertexAttribArray(0)
-    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, PATH_SEG_BYTES, 0)
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0)
     gl.vertexAttribDivisor(0, 1)
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._pathColorBuf)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._pathNextBuf)
     gl.enableVertexAttribArray(1)
-    gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, PATH_COLOR_BYTES, 0)
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 8, 0)
     gl.vertexAttribDivisor(1, 1)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._pathInfoBuf)
+    gl.enableVertexAttribArray(2)
+    gl.vertexAttribPointer(2, 2, gl.UNSIGNED_BYTE, false, 2, 0)
+    gl.vertexAttribDivisor(2, 1)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._pathColorBuf)
+    gl.enableVertexAttribArray(3)
+    gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, 4, 0)
+    gl.vertexAttribDivisor(3, 1)
     this._pathVao = pathVao
     gl.bindVertexArray(null)
 
@@ -548,20 +1067,24 @@ export class ShapeRenderer {
   _restoreAfterContextLoss() {
     const gl = this._gl
     if (this._primCap > 0) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._primGeomBuf)
-      gl.bufferData(gl.ARRAY_BUFFER, this._primGeom, gl.DYNAMIC_DRAW)
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._primColorBuf)
-      gl.bufferData(gl.ARRAY_BUFFER, this._primColor, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._primPosBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._primPos, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._primAuxBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._primAux, gl.DYNAMIC_DRAW)
       this._bufferUploads += 2
-      this._bytesUploaded += this._primGeom.byteLength + this._primColor.byteLength
+      this._bytesUploaded += this._primPos.byteLength + this._primAux.byteLength
     }
     if (this._pathCap > 0) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathSegBuf)
-      gl.bufferData(gl.ARRAY_BUFFER, this._pathEnd, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathPosBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathPos, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathNextBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathNext, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathInfoBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathInfo, gl.DYNAMIC_DRAW)
       gl.bindBuffer(gl.ARRAY_BUFFER, this._pathColorBuf)
-      gl.bufferData(gl.ARRAY_BUFFER, this._pathCol, gl.DYNAMIC_DRAW)
-      this._bufferUploads += 2
-      this._bytesUploaded += this._pathEnd.byteLength + this._pathCol.byteLength
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathColor, gl.DYNAMIC_DRAW)
+      this._bufferUploads += 4
+      this._bytesUploaded += this._pathPos.byteLength + this._pathNext.byteLength + this._pathInfo.byteLength + this._pathColor.byteLength
     }
     if (this._cssW > 0 && this._cssH > 0) {
       gl.viewport(0, 0, this.canvas.width, this.canvas.height)
@@ -570,7 +1093,7 @@ export class ShapeRenderer {
   }
 
   // -------------------------------------------------------------------------
-  // View / resize
+  // View / resize / stroke style
   // -------------------------------------------------------------------------
 
   resize(cssW, cssH, dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1) {
@@ -598,9 +1121,39 @@ export class ShapeRenderer {
     return this
   }
 
-  /** Read-only-ish camera snapshot (for tests/debug; do not mutate). */
   getCamera() {
     return { ...this._cam }
+  }
+
+  /** Update stroke join/cap/miterLimit.  Miter limit changes need no rebuild. */
+  setStrokeStyle(style) {
+    if (!style || typeof style !== "object") return this.getStrokeStyle()
+    const prev = this._style
+    const next = normalizeStrokeStyle(style, prev)
+    this._style = next
+    this._join = next.join
+    this._cap = next.cap
+    this._miterLimit = next.miterLimit
+    this._stats.join = next.join
+    this._stats.cap = next.cap
+    this._stats.miterLimit = next.miterLimit
+    // Geometry depends on join/cap; switching miter <-> bevel only changes a
+    // uniform (both emit join instances), and miterLimit is a pure uniform.
+    const joinGeometryChanged = (prev.join === "round") !== (next.join === "round")
+    const capChanged = prev.cap !== next.cap
+    if (prev.join !== next.join || prev.cap !== next.cap || prev.miterLimit !== next.miterLimit) {
+      this._primCirclesDirty = true // arrow bounding circles depend on join/miterLimit
+    }
+    if ((joinGeometryChanged || capChanged) && this._pathRecords.length > 0) this._rebuildPaths()
+    return this.getStrokeStyle()
+  }
+
+  getStrokeStyle() {
+    return { join: this._join, cap: this._cap, miterLimit: this._miterLimit }
+  }
+
+  get strokeStyle() {
+    return this.getStrokeStyle()
   }
 
   // -------------------------------------------------------------------------
@@ -616,25 +1169,32 @@ export class ShapeRenderer {
     st.lastPathRebuildMs = this._lastPathRebuildMs
     st.strokeWidth = this._strokeWidth
     st.pointRadius = this._pointRadius
+    st.join = this._join
+    st.cap = this._cap
+    st.miterLimit = this._miterLimit
     st.contextLost = this._contextLost
+    st.pathInstancesTotal = this._pathInstCount
+    st.pathEdgeInstancesTotal = this._pathEdgeInstTotal
+    st.pathJoinInstancesTotal = this._pathJoinInstTotal
   }
 
   _syncCounts() {
-    let hidden = 0
-    for (const rec of this._shapes.values()) if (rec.hidden) hidden++
-    let hiddenPrim = 0
-    for (const rec of this._slotToRecord) if (rec && rec.hidden) hiddenPrim++
-    this._hiddenCount = hidden
-    this._hiddenPrimCount = hiddenPrim
+    // Hidden counters are maintained incrementally (O(1)); path instance counts
+    // are refreshed by _rebuildPaths().
+    if (this._hiddenCount < 0) this._hiddenCount = 0
+    if (this._hiddenPrimCount < 0) this._hiddenPrimCount = 0
     const st = this._stats
     st.shapeCount = this._shapes.size
     st.primitiveShapes = this._primCount
     st.pathShapes = this._pathRecords.length
-    st.hiddenCount = hidden
-    st.hiddenPrimitiveCount = hiddenPrim
+    st.hiddenCount = this._hiddenCount
+    st.hiddenPrimitiveCount = this._hiddenPrimCount
+    st.hiddenPathInstances = this._hiddenPathInstTotal
     st.primitiveInstancesTotal = this._primCount
-    st.primitiveInstances = this._primCount - hiddenPrim
-    st.pathInstancesTotal = this._pathEdgeCount
+    st.primitiveInstances = this._primCount - this._hiddenPrimCount
+    st.pathInstancesTotal = this._pathInstCount
+    st.pathEdgeInstancesTotal = this._pathEdgeInstTotal
+    st.pathJoinInstancesTotal = this._pathJoinInstTotal
     this._updateAccounting()
   }
 
@@ -643,7 +1203,7 @@ export class ShapeRenderer {
   }
 
   // -------------------------------------------------------------------------
-  // Records & primitive capacity
+  // Records & primitive capacity (24 B / instance)
   // -------------------------------------------------------------------------
 
   _makeRecord(shape) {
@@ -651,7 +1211,7 @@ export class ShapeRenderer {
     if (isPrimitiveType(type)) {
       const p = shapeToPrimitive(shape, { hidden: false, defaultColor: this._defaultColor })
       if (!p) return null
-      const rec = {
+      return {
         key: keyOf(shape.id),
         id: shape.id,
         type,
@@ -659,10 +1219,9 @@ export class ShapeRenderer {
         shape,
         hidden: false,
         slot: -1,
-        geom: p.geom,
+        pos: p.pos,
         color: p.color,
       }
-      return rec
     }
     if (isPathType(type)) {
       const ex = extractPath(shape)
@@ -680,8 +1239,11 @@ export class ShapeRenderer {
         closed: ex.closed,
         edgeCount: ex.edgeCount,
         bbox: ex.bbox,
-        edgeStart: 0,
         color: [rgba[0], rgba[1], rgba[2], rgba[3]],
+        instStart: 0,
+        instCount: 0,
+        edgeInst: 0,
+        joinInst: 0,
       }
     }
     return null
@@ -691,39 +1253,57 @@ export class ShapeRenderer {
     if (n <= this._primCap) return false
     let cap = this._primCap || 64
     while (cap < n) cap *= 2
-    const geom = new Float32Array(cap * PRIM_GEOM_FLOATS)
-    geom.set(this._primGeom.subarray(0, this._primCount * PRIM_GEOM_FLOATS))
-    const col = new Uint8Array(cap * 4)
-    col.set(this._primColor.subarray(0, this._primCount * 4))
-    this._primGeom = geom
-    this._primColor = col
+    const pos = new Float32Array(cap * 4)
+    pos.set(this._primPos.subarray(0, this._primCount * 4))
+    const aux = new Uint8Array(cap * 8)
+    aux.set(this._primAux.subarray(0, this._primCount * 8))
+    this._primPos = pos
+    this._primAux = aux
+    this._primCircle = new Float32Array(cap * 3)
     this._primCap = cap
     return true
   }
 
   _uploadPrimAll() {
     const gl = this._gl
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._primGeomBuf)
-    gl.bufferData(gl.ARRAY_BUFFER, this._primGeom, gl.DYNAMIC_DRAW)
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._primColorBuf)
-    gl.bufferData(gl.ARRAY_BUFFER, this._primColor, gl.DYNAMIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._primPosBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, this._primPos, gl.DYNAMIC_DRAW)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._primAuxBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, this._primAux, gl.DYNAMIC_DRAW)
     this._bufferUploads += 2
-    this._bytesUploaded += this._primGeom.byteLength + this._primColor.byteLength
+    this._bytesUploaded += this._primPos.byteLength + this._primAux.byteLength
   }
 
   _uploadPrimRange(slot, count) {
     if (count <= 0) return
     const gl = this._gl
-    const g0 = slot * PRIM_GEOM_FLOATS
-    const g1 = g0 + count * PRIM_GEOM_FLOATS
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._primGeomBuf)
-    gl.bufferSubData(gl.ARRAY_BUFFER, g0 * 4, this._primGeom.subarray(g0, g1))
-    const c0 = slot * 4
-    const c1 = c0 + count * 4
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._primColorBuf)
-    gl.bufferSubData(gl.ARRAY_BUFFER, c0, this._primColor.subarray(c0, c1))
+    const p0 = slot * 4
+    const p1 = p0 + count * 4
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._primPosBuf)
+    gl.bufferSubData(gl.ARRAY_BUFFER, p0 * 4, this._primPos.subarray(p0, p1))
+    const a0 = slot * 8
+    const a1 = a0 + count * 8
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._primAuxBuf)
+    gl.bufferSubData(gl.ARRAY_BUFFER, a0, this._primAux.subarray(a0, a1))
     this._bufferUploads += 2
-    this._bytesUploaded += (g1 - g0) * 4 + (c1 - c0)
+    this._bytesUploaded += (p1 - p0) * 4 + (a1 - a0)
+  }
+
+  _writePrimitive(slot, pos, color, kind, hidden) {
+    const p = slot * 4
+    this._primPos[p] = pos[0]
+    this._primPos[p + 1] = pos[1]
+    this._primPos[p + 2] = pos[2]
+    this._primPos[p + 3] = pos[3]
+    const a = slot * 8
+    this._primAux[a] = kind
+    this._primAux[a + 1] = hidden ? 1 : 0
+    this._primAux[a + 2] = 0
+    this._primAux[a + 3] = 0
+    this._primAux[a + 4] = color[0]
+    this._primAux[a + 5] = color[1]
+    this._primAux[a + 6] = color[2]
+    this._primAux[a + 7] = color[3]
   }
 
   _appendPrimitives(recs) {
@@ -731,54 +1311,95 @@ export class ShapeRenderer {
     if (!n) return
     const start = this._primCount
     const grew = this._ensurePrimCapacity(start + n)
-    for (const rec of recs) {
-      const slot = this._primCount++
+    const posArr = this._primPos
+    const aux = this._primAux
+    const slots = this._slotToRecord
+    for (let i = 0; i < n; i++) {
+      const rec = recs[i]
+      const slot = start + i
+      this._primCount = slot + 1
       rec.slot = slot
-      this._slotToRecord[slot] = rec
-      const g = rec.geom
+      slots[slot] = rec
+      const p = rec.pos
       const c = rec.color
-      this._primGeom.set(g, slot * PRIM_GEOM_FLOATS)
-      this._primColor.set(c, slot * 4)
-      rec.geom = null
-      rec.color = null // only needed during construction; updates rebuild from shape
+      const o = slot * 4
+      posArr[o] = p[0]
+      posArr[o + 1] = p[1]
+      posArr[o + 2] = p[2]
+      posArr[o + 3] = p[3]
+      const a = slot * 8
+      aux[a] = rec.kind
+      aux[a + 1] = 0
+      aux[a + 2] = 0
+      aux[a + 3] = 0
+      aux[a + 4] = c[0]
+      aux[a + 5] = c[1]
+      aux[a + 6] = c[2]
+      aux[a + 7] = c[3]
+      rec.pos = null
+      rec.color = null
     }
+    this._primCirclesDirty = true
     if (grew) this._uploadPrimAll()
     else this._uploadPrimRange(start, n)
   }
 
   // -------------------------------------------------------------------------
-  // Path geometry rebuild
+  // Path layer rebuild (single instanced draw, GPU culling + hidden flags)
   // -------------------------------------------------------------------------
 
   _rebuildPaths() {
     const t0 = performance.now()
     this._pathRebuilds++
-    let total = 0
-    for (const rec of this._pathRecords) total += rec.edgeCount
-    if (total > this._pathCap) {
+    const out = { pos: this._pathPos, next: this._pathNext, info: this._pathInfo, color: this._pathColor }
+    // upper bound for allocation
+    let upper = 0
+    for (const rec of this._pathRecords) upper += pathInstanceCount(rec.n, rec.closed, this._style)
+    if (upper > this._pathCap) {
       let cap = this._pathCap || 256
-      while (cap < total) cap *= 2
-      this._pathEnd = new Float32Array(cap * 4)
-      this._pathCol = new Uint8Array(cap * 4)
+      while (cap < upper) cap *= 2
+      this._pathPos = new Float32Array(cap * 4)
+      this._pathNext = new Float32Array(cap * 2)
+      this._pathInfo = new Uint8Array(cap * 2)
+      this._pathColor = new Uint8Array(cap * 4)
       this._pathCap = cap
+      out.pos = this._pathPos
+      out.next = this._pathNext
+      out.info = this._pathInfo
+      out.color = this._pathColor
     }
     let cursor = 0
+    let edgeTotal = 0
+    let joinTotal = 0
+    let hiddenPathInst = 0
     for (const rec of this._pathRecords) {
-      rec.edgeStart = cursor
-      if (rec.edgeCount > 0) {
-        const written = writePathEdges(rec.pts, rec.n, rec.closed, this._pathEnd, this._pathCol, cursor, rec.color)
-        cursor += written
-      }
+      rec.instStart = cursor
+      const count = rec.n >= 2 ? writePathShape(rec.pts, rec.n, rec.closed, rec.color, this._style, rec.hidden, out, cursor) : 0
+      rec.instCount = count
+      cursor += count
+      const edgeInst = Math.min(rec.edgeCount, count)
+      rec.edgeInst = edgeInst
+      rec.joinInst = count - edgeInst
+      edgeTotal += rec.edgeInst
+      joinTotal += rec.joinInst
+      if (rec.hidden) hiddenPathInst += count
     }
-    this._pathEdgeCount = cursor
+    this._pathInstCount = cursor
+    this._pathEdgeInstTotal = edgeTotal
+    this._pathJoinInstTotal = joinTotal
+    this._hiddenPathInstTotal = hiddenPathInst
     const gl = this._gl
     if (!this._contextLost) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathSegBuf)
-      gl.bufferData(gl.ARRAY_BUFFER, this._pathEnd, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathPosBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathPos, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathNextBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathNext, gl.DYNAMIC_DRAW)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._pathInfoBuf)
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathInfo, gl.DYNAMIC_DRAW)
       gl.bindBuffer(gl.ARRAY_BUFFER, this._pathColorBuf)
-      gl.bufferData(gl.ARRAY_BUFFER, this._pathCol, gl.DYNAMIC_DRAW)
-      this._bufferUploads += 2
-      this._bytesUploaded += this._pathEnd.byteLength + this._pathCol.byteLength
+      gl.bufferData(gl.ARRAY_BUFFER, this._pathColor, gl.DYNAMIC_DRAW)
+      this._bufferUploads += 4
+      this._bytesUploaded += this._pathPos.byteLength + this._pathNext.byteLength + this._pathInfo.byteLength + this._pathColor.byteLength
     }
     this._lastPathRebuildMs = round3(performance.now() - t0)
     this._stats.pathRebuilds = this._pathRebuilds
@@ -790,17 +1411,10 @@ export class ShapeRenderer {
   // Public mutation API
   // -------------------------------------------------------------------------
 
-  /** Add one shape.  Returns true when a new shape was added. */
   addShape(shape) {
     return this.addShapes([shape]) > 0
   }
 
-  /**
-   * Batch add.  New primitives are written into the instance arrays and
-   * uploaded with one bufferSubData range per buffer (or one bufferData when
-   * capacity grows).  Path shapes rebuild the path edge buffer once.
-   * Shapes whose id already exists are applied through updateShape().
-   */
   addShapes(shapes) {
     if (this._destroyed || !shapes) return 0
     const list = Array.isArray(shapes) ? shapes : [shapes]
@@ -817,10 +1431,10 @@ export class ShapeRenderer {
       }
       const rec = this._makeRecord(shape)
       if (!rec) continue
+      if (rec.category === "primitive") rec.kind = kindOfType(rec.type)
       this._shapes.set(key, rec)
-      if (rec.category === "primitive") {
-        newPrim.push(rec)
-      } else {
+      if (rec.category === "primitive") newPrim.push(rec)
+      else {
         this._pathRecords.push(rec)
         pathDirty = true
       }
@@ -832,7 +1446,6 @@ export class ShapeRenderer {
     return added
   }
 
-  /** Replace an existing shape (by shape.id).  Missing id -> addShape. */
   updateShape(shape) {
     if (this._destroyed || !shape || shape.id === undefined || shape.id === null) return false
     const key = keyOf(shape.id)
@@ -842,10 +1455,10 @@ export class ShapeRenderer {
     const category = isPathType(type) ? "path" : isPrimitiveType(type) ? "primitive" : null
     if (!category) return false
     if (category !== rec.category) {
-      // Type category changed (e.g. polygon -> rect): replace, preserve hidden.
       const hidden = rec.hidden
+      const wasPath = rec.category === "path"
       this._removeKey(key)
-      if (isPathCategory(rec)) this._rebuildPaths()
+      if (wasPath) this._rebuildPaths()
       const ok = this.addShape(shape)
       if (ok && hidden) this.setHidden(shape.id, true)
       this._syncCounts()
@@ -856,16 +1469,14 @@ export class ShapeRenderer {
       if (!p) return false
       rec.shape = shape
       rec.type = type
+      rec.kind = p.kind
       const slot = rec.slot
-      this._primGeom.set(p.geom, slot * PRIM_GEOM_FLOATS)
-      this._primColor.set(p.color, slot * 4)
-      rec.geom = null
-      rec.color = null
+      this._writePrimitive(slot, p.pos, p.color, p.kind, rec.hidden)
+      this._primCirclesDirty = true
       this._uploadPrimRange(slot, 1)
       this._syncCounts()
       return true
     }
-    // path
     const ex = extractPath(shape)
     if (!ex) return false
     const rgba = colorToRgba(shape.color === undefined || shape.color === null ? this._defaultColor : shape.color, colorToRgba(this._defaultColor))
@@ -885,19 +1496,24 @@ export class ShapeRenderer {
     const rec = this._shapes.get(key)
     if (!rec) return false
     this._shapes.delete(key)
+    if (rec.hidden) {
+      this._hiddenCount--
+      if (rec.category === "primitive") this._hiddenPrimCount--
+    }
     if (rec.category === "primitive") {
       const slot = rec.slot
       const last = this._primCount - 1
       if (slot !== last) {
-        // swap-remove: move the last live instance into the freed slot (O(1))
-        this._primGeom.copyWithin(slot * PRIM_GEOM_FLOATS, last * PRIM_GEOM_FLOATS, (last + 1) * PRIM_GEOM_FLOATS)
-        this._primColor.copyWithin(slot * 4, last * 4, (last + 1) * 4)
+        this._primPos.copyWithin(slot * 4, last * 4, (last + 1) * 4)
+        this._primAux.copyWithin(slot * 8, last * 8, (last + 1) * 8)
+        this._primCircle.copyWithin(slot * 3, last * 3, (last + 1) * 3)
         const moved = this._slotToRecord[last]
         moved.slot = slot
         this._slotToRecord[slot] = moved
       }
       this._slotToRecord.pop()
       this._primCount--
+      this._primCirclesDirty = true
       if (slot !== last) this._uploadPrimRange(slot, 1)
       return true
     }
@@ -906,12 +1522,10 @@ export class ShapeRenderer {
     return true
   }
 
-  /** Remove one shape (shape object or id).  Returns true when removed. */
   removeShape(shapeOrId) {
     return this.removeShapes([shapeOrId]) > 0
   }
 
-  /** Remove shapes (objects or ids).  Primitive removals are O(1) each; paths rebuild once. */
   removeShapes(shapesOrIds) {
     if (this._destroyed || !shapesOrIds) return 0
     const list = Array.isArray(shapesOrIds) ? shapesOrIds : [shapesOrIds]
@@ -933,34 +1547,46 @@ export class ShapeRenderer {
     return removed
   }
 
-  /** Remove every committed shape and release the GPU buffer stores (capacity -> 0). */
   clear() {
     if (this._destroyed) return
     this._shapes.clear()
     this._slotToRecord.length = 0
     this._primCount = 0
     this._primCap = 0
-    this._primGeom = new Float32Array(0)
-    this._primColor = new Uint8Array(0)
+    this._primPos = new Float32Array(0)
+    this._primAux = new Uint8Array(0)
+    this._primCircle = new Float32Array(0)
+    this._primCirclesDirty = false
+    this._primAnchorBounds = null
     this._pathRecords.length = 0
-    this._pathEdgeCount = 0
     this._pathCap = 0
-    this._pathEnd = new Float32Array(0)
-    this._pathCol = new Uint8Array(0)
+    this._pathPos = new Float32Array(0)
+    this._pathNext = new Float32Array(0)
+    this._pathInfo = new Uint8Array(0)
+    this._pathColor = new Uint8Array(0)
+    this._pathInstCount = 0
+    this._pathEdgeInstTotal = 0
+    this._pathJoinInstTotal = 0
     this._hiddenCount = 0
     this._hiddenPrimCount = 0
-    this._stats.pathInstances = 0
-    this._stats.pathVertices = 0
-    this._stats.pathShapesDrawn = 0
-    this._stats.drawCalls = 0
-    this._stats.primitiveInstances = 0
-    this._stats.primitiveInstancesTotal = 0
-    this._stats.lastRenderMs = 0
+    this._hiddenPathInstTotal = 0
+    const st = this._stats
+    st.pathInstances = 0
+    st.visiblePathInstances = 0
+    st.visiblePathShapes = 0
+    st.pathVertices = 0
+    st.pathShapesDrawn = 0
+    st.culledPathInstances = 0
+    st.culledPrimitiveInstances = 0
+    st.visiblePrimitiveInstances = 0
+    st.hiddenPathInstances = 0
+    st.drawCalls = 0
+    st.primitiveInstances = 0
+    st.primitiveInstancesTotal = 0
+    st.lastRenderMs = 0
     if (this._gl && !this._contextLost) {
-      // Release the GPU stores so gpuBytes reflects the now-empty scene and a
-      // later, smaller scene does not inherit a previous large capacity.
       const gl = this._gl
-      for (const b of [this._primGeomBuf, this._primColorBuf, this._pathSegBuf, this._pathColorBuf]) {
+      for (const b of [this._primPosBuf, this._primAuxBuf, this._pathPosBuf, this._pathNextBuf, this._pathInfoBuf, this._pathColorBuf]) {
         gl.bindBuffer(gl.ARRAY_BUFFER, b)
         gl.bufferData(gl.ARRAY_BUFFER, 0, gl.DYNAMIC_DRAW)
       }
@@ -970,9 +1596,10 @@ export class ShapeRenderer {
 
   /**
    * Hide/show a committed shape by id (Doodle calls this with the original id
-   * while a temp copy is being edited).  Primitives: per-instance hidden flag
-   * (one 24B bufferSubData; vertex shader collapses the quad).  Paths: no
-   * upload; range merger skips the shape's edges.
+   * while a temp copy is being edited).
+   *   primitive: per-instance hidden flag (one 8-byte bufferSubData; VS collapses).
+   *   path:      2-byte info flag for the shape's contiguous instance range
+   *              (no rebuild; VS collapses every instance of the shape).
    */
   setHidden(id, hidden) {
     if (this._destroyed || id === undefined || id === null) return false
@@ -982,50 +1609,224 @@ export class ShapeRenderer {
     const h = !!hidden
     if (rec.hidden === h) return true
     rec.hidden = h
+    this._hiddenCount += h ? 1 : -1
     if (rec.category === "primitive") {
+      this._hiddenPrimCount += h ? 1 : -1
       const slot = rec.slot
-      this._primGeom[slot * PRIM_GEOM_FLOATS + 5] = h ? 1 : 0
-      this._uploadPrimRange(slot, 1)
+      this._primAux[slot * 8 + 1] = h ? 1 : 0
+      const gl = this._gl
+      if (!this._contextLost) {
+        const a0 = slot * 8
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._primAuxBuf)
+        gl.bufferSubData(gl.ARRAY_BUFFER, a0, this._primAux.subarray(a0, a0 + 8))
+        this._bufferUploads += 1
+        this._bytesUploaded += 8
+      }
+    } else if (rec.instCount > 0) {
+      this._hiddenPathInstTotal += h ? rec.instCount : -rec.instCount
+      const s0 = rec.instStart
+      const s1 = s0 + rec.instCount
+      for (let i = s0; i < s1; i++) this._pathInfo[i * 2 + 1] = h ? 1 : 0
+      const gl = this._gl
+      if (!this._contextLost) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._pathInfoBuf)
+        gl.bufferSubData(gl.ARRAY_BUFFER, s0 * 2, this._pathInfo.subarray(s0 * 2, s1 * 2))
+        this._bufferUploads += 1
+        this._bytesUploaded += (s1 - s0) * 2
+      }
     }
     this._syncCounts()
     return true
   }
 
-  /** Stroke width in CSS px (applies to all primitives + path capsules). */
   setStrokeWidth(px) {
     const v = Number(px)
     if (!Number.isFinite(v) || v < 0) return false
     this._strokeWidth = v
     this._halfStroke = v / 2
+    this._primCirclesDirty = true
     this._stats.strokeWidth = v
     return true
   }
 
-  /** Point radius in CSS px (filled committed points). */
   setPointRadius(px) {
     const v = Number(px)
     if (!Number.isFinite(v) || v < 0) return false
     this._pointRadius = v
+    this._primCirclesDirty = true
     this._stats.pointRadius = v
     return true
+  }
+
+  // -------------------------------------------------------------------------
+  // CPU visibility statistics (bounding-circle mirrors; conservative)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Build CPU-only world bounding circles (cx, cy, R) per primitive and the
+   * world AABB of their centres.  Never uploaded; rebuilt lazily when geometry
+   * or stroke parameters change.  R includes the stroke reach (miter corners,
+   * arrow head, round caps) and AA margin.
+   */
+  _rebuildPrimCircles() {
+    const n = this._primCount
+    const pos = this._primPos
+    const aux = this._primAux
+    const out = this._primCircle
+    const hs = this._halfStroke
+    const miterReach = this._join === "miter" ? this._miterLimit * hs : 0
+    const arrowReach = Math.max(ARROW_HEAD_REACH + hs, miterReach) + AA_PAD
+    const pointR = this._pointRadius + AA_PAD
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    let aMinX = Infinity
+    let aMinY = Infinity
+    let aMaxX = -Infinity
+    let aMaxY = -Infinity
+    for (let i = 0, o = 0, ao = 0; i < n; i++, o += 4, ao += 8) {
+      const kind = aux[ao]
+      const x = pos[o]
+      const y = pos[o + 1]
+      const z = pos[o + 2]
+      const w = pos[o + 3]
+      let cx
+      let cy
+      let R
+      let ax
+      let ay
+      if (kind === 0) {
+        cx = x + z * 0.5
+        cy = y + w * 0.5
+        R = Math.sqrt(z * z + w * w) * 0.5 + hs * Math.SQRT2 + AA_PAD
+        ax = x
+        ay = y
+      } else if (kind === 1) {
+        cx = x
+        cy = y
+        R = Math.max(Math.abs(z), Math.abs(w)) + hs + AA_PAD
+        ax = x
+        ay = y
+      } else if (kind === 2) {
+        cx = (x + z) * 0.5
+        cy = (y + w) * 0.5
+        const dx = z - x
+        const dy = w - y
+        R = Math.sqrt(dx * dx + dy * dy) * 0.5 + hs + AA_PAD
+        ax = cx
+        ay = cy
+      } else if (kind === 3) {
+        cx = (x + z) * 0.5
+        cy = (y + w) * 0.5
+        const dx = z - x
+        const dy = w - y
+        R = Math.sqrt(dx * dx + dy * dy) * 0.5 + arrowReach
+        ax = cx
+        ay = cy
+      } else {
+        cx = x
+        cy = y
+        R = pointR
+        ax = x
+        ay = y
+      }
+      const q = i * 3
+      out[q] = cx
+      out[q + 1] = cy
+      out[q + 2] = R
+      if (cx < minX) minX = cx
+      if (cx > maxX) maxX = cx
+      if (cy < minY) minY = cy
+      if (cy > maxY) maxY = cy
+      if (ax < aMinX) aMinX = ax
+      if (ax > aMaxX) aMaxX = ax
+      if (ay < aMinY) aMinY = ay
+      if (ay > aMaxY) aMaxY = ay
+    }
+    this._primAnchorBounds = n > 0 ? [aMinX, aMinY, aMaxX, aMaxY] : null
+    this._primCirclesDirty = false
+  }
+
+  /**
+   * Conservative count of non-hidden primitive instances that may intersect
+   * the viewport (world bounding circle -> screen circle via the operator norm
+   * of the camera's 2x2).  This is O(1) when every primitive centre is inside
+   * the viewport, O(n) otherwise, and is only used for stats and for skipping
+   * a layer whose count is 0.  The vertex shader still culls each instance
+   * exactly with its own screen AABB; the GPU may draw slightly fewer instances
+   * than `visiblePrimitiveInstances` (never more).
+   */
+  _countVisiblePrimitives(cam) {
+    const n = this._primCount
+    if (n === 0) return 0
+    if (this._primCirclesDirty) this._rebuildPrimCircles()
+    const W = this._cssW
+    const H = this._cssH
+    const vb = worldViewBounds(cam, W, H, 0)
+    const cb = this._primAnchorBounds
+    // Fast path (axis-aligned view only, so the world view AABB is exact): if
+    // every primitive's interior anchor is inside the viewport, every shape's
+    // screen AABB intersects the viewport -> all non-hidden instances visible.
+    if (
+      vb &&
+      cb &&
+      Math.abs(cam.m01) < 1e-9 &&
+      Math.abs(cam.m10) < 1e-9 &&
+      cb[0] >= vb[0] &&
+      cb[1] >= vb[1] &&
+      cb[2] <= vb[2] &&
+      cb[3] <= vb[3]
+    ) {
+      return n - this._hiddenPrimCount
+    }
+    const c = this._primCircle
+    const aux = this._primAux
+    const m00 = cam.m00
+    const m01 = cam.m01
+    const m10 = cam.m10
+    const m11 = cam.m11
+    const tx = cam.tx
+    const ty = cam.ty
+    // Largest singular value of the linear map = operator norm (world -> CSS).
+    const a = m00 * m00 + m10 * m10
+    const b = m00 * m01 + m10 * m11
+    const d = m01 * m01 + m11 * m11
+    const tr = a + d
+    const sigma = Math.sqrt(Math.max(0, 0.5 * (tr + Math.sqrt(Math.max(0, (a - d) * (a - d) + 4 * b * b)))))
+    let vis = 0
+    for (let i = 0, o = 0, ao = 0; i < n; i++, o += 3, ao += 8) {
+      if (aux[ao + 1]) continue
+      const sx = m00 * c[o] + m01 * c[o + 1] + tx
+      const sy = m10 * c[o] + m11 * c[o + 1] + ty
+      const rr = c[o + 2] * sigma
+      if (sx + rr >= 0 && sx - rr <= W && sy + rr >= 0 && sy - rr <= H) vis++
+    }
+    return vis
+  }
+
+  _viewBounds() {
+    const reach = Math.max(this._halfStroke, this._join === "miter" ? this._miterLimit * this._halfStroke : 0) + 2
+    return worldViewBounds(this._cam, this._cssW, this._cssH, reach)
   }
 
   // -------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------
 
-  _viewBounds() {
-    return worldViewBounds(this._cam, this._cssW, this._cssH, this._halfStroke + 2)
-  }
-
   render() {
     const t0 = performance.now()
     const st = this._stats
     st.drawCalls = 0
-    st.primitiveInstances = 0
+    st.visiblePrimitiveInstances = 0
+    st.culledPrimitiveInstances = 0
     st.pathInstances = 0
+    st.visiblePathInstances = 0
+    st.visiblePathShapes = 0
     st.pathVertices = 0
     st.pathShapesDrawn = 0
+    st.culledPathInstances = 0
+    st.hiddenPathInstances = 0
     if (this._destroyed || this._contextLost) {
       st.lastRenderMs = round3(performance.now() - t0)
       return this.getStats()
@@ -1037,84 +1838,90 @@ export class ShapeRenderer {
       st.lastRenderMs = round3(performance.now() - t0)
       return this.getStats()
     }
-
     const cam = this._cam
+    if (cam.singular) {
+      st.lastRenderMs = round3(performance.now() - t0)
+      return this.getStats()
+    }
+    const hs = this._halfStroke
+    const joinMode = JOIN_MODE[this._join] ?? 0
+    const capRound = this._cap === "round" ? 1 : 0
     let draws = 0
-    let pathInstances = 0
-    let pathShapesDrawn = 0
 
-    // ---------- path layer (drawn first; big shapes below primitives) ----------
-    if (this._pathRecords.length > 0 && this._pathEdgeCount > 0) {
-      const bounds = this._viewBounds()
+    // ---- CPU visibility stats (mirror of the GPU cull tests) ----------------
+    const nonHiddenPrim = this._primCount - this._hiddenPrimCount
+    const visiblePrim = nonHiddenPrim > 0 ? this._countVisiblePrimitives(cam) : 0
+    const culledPrim = nonHiddenPrim - visiblePrim
+
+    const viewBounds = this._viewBounds()
+    let visPathInst = 0
+    let visPathShapes = 0
+    let culledPathInst = 0
+    let hiddenPathInst = 0
+    for (const rec of this._pathRecords) {
+      if (!rec.instCount) continue
+      if (rec.hidden) {
+        hiddenPathInst += rec.instCount
+        continue
+      }
+      if (viewBounds === null || (rec.bbox && boundsIntersect(rec.bbox, viewBounds))) {
+        visPathInst += rec.instCount
+        visPathShapes++
+      } else {
+        culledPathInst += rec.instCount
+      }
+    }
+
+    // ---- path layer: ONE instanced draw (hidden + offscreen collapsed in VS) ----
+    if (this._pathInstCount > 0 && visPathInst > 0) {
       gl.useProgram(this._path.prog)
-      // Row vectors: css.x = m00*x + m01*y + tx = dot(uM0, world) + tx
       gl.uniform2f(this._path.u.uM0, cam.m00, cam.m01)
       gl.uniform2f(this._path.u.uM1, cam.m10, cam.m11)
       gl.uniform2f(this._path.u.uT, cam.tx, cam.ty)
       gl.uniform2f(this._path.u.uViewport, this._cssW, this._cssH)
-      gl.uniform1f(this._path.u.uHalfStroke, this._halfStroke)
+      gl.uniform1f(this._path.u.uHalfStroke, hs)
+      gl.uniform1f(this._path.u.uMiterLimit, this._miterLimit)
+      gl.uniform1f(this._path.u.uJoinMode, joinMode)
       gl.uniform1f(this._path.u.uDpr, this._pixelRatio)
       gl.bindVertexArray(this._pathVao)
-
-      let runStart = -1
-      let runCount = 0
-      const flush = () => {
-        if (runCount <= 0) return
-        gl.bindBuffer(gl.ARRAY_BUFFER, this._pathSegBuf)
-        gl.vertexAttribPointer(0, 4, gl.FLOAT, false, PATH_SEG_BYTES, runStart * PATH_SEG_BYTES)
-        gl.bindBuffer(gl.ARRAY_BUFFER, this._pathColorBuf)
-        gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, PATH_COLOR_BYTES, runStart * PATH_COLOR_BYTES)
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, runCount)
-        draws++
-        pathInstances += runCount
-        runStart = -1
-        runCount = 0
-      }
-
-      for (const rec of this._pathRecords) {
-        if (rec.edgeCount <= 0) continue
-        const drawable = !rec.hidden && (bounds === null || (rec.bbox && boundsIntersect(rec.bbox, bounds)))
-        if (!drawable) {
-          flush()
-          continue
-        }
-        pathShapesDrawn++
-        if (runCount > 0 && rec.edgeStart === runStart + runCount) {
-          runCount += rec.edgeCount
-        } else {
-          flush()
-          runStart = rec.edgeStart
-          runCount = rec.edgeCount
-        }
-      }
-      flush()
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this._pathInstCount)
+      draws++
     }
 
-    // ---------- primitive layer (one instanced draw call) ----------
-    const visPrim = this._primCount - this._hiddenPrimCount
-    if (this._primCount > 0 && visPrim > 0) {
+    // ---- primitive layer: ONE instanced draw (hidden + offscreen collapsed in VS) ----
+    if (this._primCount > 0 && visiblePrim > 0) {
       gl.useProgram(this._prim.prog)
       gl.uniform2f(this._prim.u.uM0, cam.m00, cam.m01)
       gl.uniform2f(this._prim.u.uM1, cam.m10, cam.m11)
       gl.uniform2f(this._prim.u.uT, cam.tx, cam.ty)
-      gl.uniform2f(this._prim.u.uScale, cam.sx, cam.sy)
-      gl.uniform2f(this._prim.u.uRot, cam.cos, cam.sin)
       gl.uniform2f(this._prim.u.uViewport, this._cssW, this._cssH)
-      gl.uniform1f(this._prim.u.uHalfStroke, this._halfStroke)
+      gl.uniform1f(this._prim.u.uHalfStroke, hs)
       gl.uniform1f(this._prim.u.uPointRadius, this._pointRadius)
+      gl.uniform1f(this._prim.u.uMiterLimit, this._miterLimit)
+      gl.uniform1f(this._prim.u.uJoinMode, joinMode)
+      gl.uniform1f(this._prim.u.uCapRound, capRound)
       gl.uniform1f(this._prim.u.uDpr, this._pixelRatio)
+      gl.uniform2f(this._prim.u.uInv0, cam.i00, cam.i01)
+      gl.uniform2f(this._prim.u.uInv1, cam.i10, cam.i11)
+      const igx = 1 / Math.max(1e-12, Math.hypot(cam.i00, cam.i01))
+      const igy = 1 / Math.max(1e-12, Math.hypot(cam.i10, cam.i11))
+      gl.uniform2f(this._prim.u.uRectIG, igx, igy)
       gl.bindVertexArray(this._primVao)
-      // Hidden instances stay in the buffer but are collapsed in the vertex shader.
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this._primCount)
       draws++
     }
     gl.bindVertexArray(null)
 
     st.drawCalls = draws
-    st.pathInstances = pathInstances
-    st.pathVertices = pathInstances * 4
-    st.pathShapesDrawn = pathShapesDrawn
-    st.primitiveInstances = visPrim
+    st.visiblePrimitiveInstances = visiblePrim
+    st.culledPrimitiveInstances = culledPrim
+    st.pathInstances = visPathInst
+    st.visiblePathInstances = visPathInst
+    st.visiblePathShapes = visPathShapes
+    st.pathVertices = visPathInst * 4
+    st.pathShapesDrawn = visPathShapes
+    st.culledPathInstances = culledPathInst
+    st.hiddenPathInstances = hiddenPathInst
     st.lastRenderMs = round3(performance.now() - t0)
     return this.getStats()
   }
@@ -1133,9 +1940,11 @@ export class ShapeRenderer {
     const gl = this._gl
     if (gl) {
       try {
-        gl.deleteBuffer(this._primGeomBuf)
-        gl.deleteBuffer(this._primColorBuf)
-        gl.deleteBuffer(this._pathSegBuf)
+        gl.deleteBuffer(this._primPosBuf)
+        gl.deleteBuffer(this._primAuxBuf)
+        gl.deleteBuffer(this._pathPosBuf)
+        gl.deleteBuffer(this._pathNextBuf)
+        gl.deleteBuffer(this._pathInfoBuf)
         gl.deleteBuffer(this._pathColorBuf)
         gl.deleteVertexArray(this._primVao)
         gl.deleteVertexArray(this._pathVao)
@@ -1147,19 +1956,41 @@ export class ShapeRenderer {
     this._pathRecords.length = 0
     this._slotToRecord.length = 0
     this._primCount = 0
-    this._pathEdgeCount = 0
+    this._pathInstCount = 0
+    this._pathEdgeInstTotal = 0
+    this._pathJoinInstTotal = 0
     this._primCap = 0
     this._pathCap = 0
-    this._primGeom = new Float32Array(0)
-    this._primColor = new Uint8Array(0)
-    this._pathEnd = new Float32Array(0)
-    this._pathCol = new Uint8Array(0)
+    this._primPos = new Float32Array(0)
+    this._primAux = new Uint8Array(0)
+    this._primCircle = new Float32Array(0)
+    this._primCirclesDirty = false
+    this._primAnchorBounds = null
+    this._hiddenCount = 0
+    this._hiddenPrimCount = 0
+    this._hiddenPathInstTotal = 0
+    this._pathPos = new Float32Array(0)
+    this._pathNext = new Float32Array(0)
+    this._pathInfo = new Uint8Array(0)
+    this._pathColor = new Uint8Array(0)
     this._syncCounts()
   }
 }
 
-function isPathCategory(rec) {
-  return rec && rec.category === "path"
+function kindOfType(type) {
+  switch (type) {
+    case "rect":
+      return 0
+    case "circle":
+    case "ellipse":
+      return 1
+    case "line":
+      return 2
+    case "arrow_line":
+      return 3
+    default:
+      return 4
+  }
 }
 
 export default ShapeRenderer

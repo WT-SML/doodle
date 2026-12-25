@@ -108,6 +108,7 @@ export class EditOverlay {
     }
     this.cssW = 0
     this.cssH = 0
+    this._hadOverlay = false
     this.dpr =
       typeof window !== "undefined" && window.devicePixelRatio ? Math.max(1, window.devicePixelRatio) : 1
     this._destroyed = false
@@ -149,6 +150,7 @@ export class EditOverlay {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0)
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
     this.ctx.restore()
+    this._hadOverlay = false
     return this
   }
 
@@ -180,6 +182,9 @@ export class EditOverlay {
       cloudPoints = null,
       defaultColor,
       brushColor,
+      strokeJoin,
+      strokeCap,
+      miterLimit,
       cssW,
       cssH,
     } = args || {}
@@ -195,6 +200,23 @@ export class EditOverlay {
       this.resize(cssW, cssH, this.dpr)
     }
 
+    // Fast path: nothing to draw (no temp/hover/anchors/cloud ring) and the
+    // overlay was already empty. Avoid clearing a full DPR2 2560x1600 2D canvas
+    // on every pan/zoom frame — measurable on 100k-shape interaction budgets.
+    const hasCloud =
+      (cloudHover && Number.isFinite(cloudHover.x) && Number.isFinite(cloudHover.y)) ||
+      (Array.isArray(cloudPoints) &&
+        cloudPoints.some((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y)))
+    const hasOverlay = !!(tempShape || hoverShape || (Array.isArray(anchors) && anchors.length) || hasCloud)
+    if (!hasOverlay) {
+      if (this._hadOverlay) {
+        this._clear()
+        this._hadOverlay = false
+      }
+      this.lastRender = { temp: 0, hover: 0, anchors: 0, cloud: 0 }
+      return this.lastRender
+    }
+    this._hadOverlay = true
     this._clear()
     const scale = cameraScale(camera)
     if (!camera || !(scale > 0)) {
@@ -221,9 +243,14 @@ export class EditOverlay {
       dpr * camera.tx,
       dpr * camera.ty,
     )
-    ctx.lineJoin = "miter" // Pixi v8 defaults: cap=butt, join=miter, miterLimit=10
-    ctx.lineCap = "butt"
-    ctx.miterLimit = 10
+    // v1/Pixi defaults: cap=butt, join=miter, miterLimit=10.  The facade can
+    // pass the same style as ShapeRenderer so temp/hover previews match the
+    // committed layer when the user switches to round caps/joins.
+    const join = strokeJoin === "round" || strokeJoin === "bevel" ? strokeJoin : "miter"
+    const cap = strokeCap === "round" ? "round" : "butt"
+    ctx.lineJoin = join
+    ctx.lineCap = cap
+    ctx.miterLimit = Number.isFinite(Number(miterLimit)) ? Math.max(1, Number(miterLimit)) : 10
 
     const temp = tempShape || null
     const hover = hoverShape || null
