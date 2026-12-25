@@ -2,7 +2,7 @@
 import { onMounted, onBeforeUnmount, reactive, ref, markRaw, computed, nextTick } from "vue"
 import osd from "openseadragon"
 import _ from "lodash"
-import { NCheckbox, NColorPicker, NSlider, useMessage } from "naive-ui"
+import { NColorPicker, NSlider, useMessage } from "naive-ui"
 import {
   Hand,
   Square,
@@ -635,9 +635,6 @@ function beginRotateDrag(e) {
   window.addEventListener("pointerup", endRotateDrag)
   window.addEventListener("pointercancel", endRotateDrag)
 }
-function goHome() {
-  state.viewer.viewport.goHome(true)
-}
 function selectFirst() {
   const s = state.doodle?.shapes[0]
   if (s) state.doodle.selectShape(s)
@@ -696,12 +693,61 @@ onBeforeUnmount(() => {
     <main class="d2-main">
       <aside class="d2-side">
         <section class="d2-block">
-          <div class="d2-label">百万点只读云</div>
+          <div class="d2-label">标注</div>
           <div class="d2-grid d2-grid-4">
-            <button class="d2-btn primary" :disabled="!!state.busy" @click="loadCloud(1000000)">1M</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addShowcase">示例</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addEditablePoints(1000)">1k 点</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addEditablePoints(10000)">10k 点</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(1000)">1k 矩形</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(10000)">10k 矩形</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(10000)">10k 混合</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(100000)">100k 矩形</button>
+            <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(100000)">100k 混合</button>
+          </div>
+          <div class="d2-divider"></div>
+          <div class="d2-grid d2-grid-2">
+            <button class="d2-btn" @click="copyShapes">复制 shapes</button>
+            <button class="d2-btn" @click="selectFirst">选中首个</button>
+            <button class="d2-btn" @click="cancelSelect">取消选择</button>
+            <button class="d2-btn danger" @click="deleteSelected">删除选中</button>
+            <button class="d2-btn" @click="clearShapes">清空可编辑</button>
+            <button class="d2-btn danger-ghost" @click="clearAll">清空全部</button>
+          </div>
+          <div class="d2-toggle-row">
+            <div>
+              <div class="d2-toggle-title">只读模式</div>
+              <div class="d2-toggle-desc">开启后不可编辑或选中标注</div>
+            </div>
+            <button
+              class="d2-toggle"
+              :class="{ on: state.readonly }"
+              role="switch"
+              :aria-checked="state.readonly"
+              aria-label="只读模式"
+              @click="setReadonly(!state.readonly)"
+            >
+              <span class="d2-toggle-knob"></span>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="state.hoverPoint || state.selectedCloud" class="d2-block">
+          <div class="d2-label">点信息</div>
+          <div v-if="state.hoverPoint" class="d2-hover">
+            读取点 #{{ state.hoverPoint.index }} · {{ state.hoverPoint.color || '' }} · ({{ state.hoverPoint.x.toFixed(1) }}, {{ state.hoverPoint.y.toFixed(1) }})
+          </div>
+          <div v-if="state.selectedCloud" class="d2-hover">
+            已点击只读点 #{{ state.selectedCloud.index }}（仅查看，不参与编辑）
+          </div>
+        </section>
+
+        <section class="d2-block">
+          <div class="d2-label">点云</div>
+          <div class="d2-grid d2-grid-4">
+            <button class="d2-btn" :disabled="!!state.busy" @click="loadCloud(1000000)">1M</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="loadCloud(100000)">100k</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="loadCloud(10000)">10k</button>
-            <button class="d2-btn ghost" :disabled="!!state.busy || !cloudLoaded" @click="clearCloud">清除</button>
+            <button class="d2-btn ghost" :disabled="!!state.busy || !cloudLoaded" @click="clearCloud">清空</button>
           </div>
           <div class="d2-cloud-opts" :class="{ disabled: !cloudLoaded }">
             <div class="d2-seg">
@@ -712,7 +758,19 @@ onBeforeUnmount(() => {
               <span>点径 {{ state.pointSize }}px</span>
               <n-slider :value="state.pointSize" :min="2" :max="8" :step="1" :tooltip="false" @update:value="setPointSize" />
             </label>
-            <n-checkbox :checked="state.density" @update:checked="setDensity" size="small">LOD 密度半径</n-checkbox>
+            <div class="d2-switch-line">
+              <span>LOD 密度半径</span>
+              <button
+                class="d2-toggle"
+                :class="{ on: state.density }"
+                role="switch"
+                :aria-checked="state.density"
+                aria-label="LOD 密度半径"
+                @click="setDensity(!state.density)"
+              >
+                <span class="d2-toggle-knob"></span>
+              </button>
+            </div>
           </div>
           <div v-if="state.cloudInfo" class="d2-note">
             首次可交互 {{ Math.round(state.cloudInfo.buildMs + (state.cloudInfo.uploadMs || 0)) }} ms
@@ -745,8 +803,20 @@ onBeforeUnmount(() => {
           </div>
           <div class="d2-query" :class="{ disabled: !cloudLoaded }">
             <div class="d2-label" style="margin-top: 2px">属性查询</div>
-            <div class="d2-row d2-gap d2-wrap">
-              <label class="d2-check"><input v-model="state.queryVisible" type="checkbox" /> 仅当前视野</label>
+            <div class="d2-switch-line">
+              <span>仅当前视野</span>
+              <button
+                class="d2-toggle"
+                :class="{ on: state.queryVisible }"
+                role="switch"
+                :aria-checked="state.queryVisible"
+                aria-label="仅当前视野"
+                @click="state.queryVisible = !state.queryVisible"
+              >
+                <span class="d2-toggle-knob"></span>
+              </button>
+            </div>
+            <div class="d2-row d2-gap" style="margin-top: 6px">
               <select v-model="state.queryWhere" class="d2-select">
                 <option v-for="(label, key) in queryWhereOptions" :key="key" :value="key">{{ label }}</option>
               </select>
@@ -766,62 +836,6 @@ onBeforeUnmount(() => {
                 <i :style="{ background: p.color }"></i>#{{ p.index }} · ({{ Number(p.x).toFixed(0) }}, {{ Number(p.y).toFixed(0) }}) · {{ p.color }}
               </div>
             </div>
-          </div>
-        </section>
-
-        <section class="d2-block">
-          <div class="d2-label">可编辑标注</div>
-          <div class="d2-grid d2-grid-4">
-            <button class="d2-btn" :disabled="!!state.busy" @click="addShowcase">示例</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addEditablePoints(1000)">1k 点</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addEditablePoints(10000)">10k 点</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(1000)">1k 矩形</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(10000)">10k 矩形</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(10000)">10k 混合</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addRects(100000)">100k 矩形</button>
-            <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(100000)">100k 混合</button>
-          </div>
-          <div class="d2-note">
-            大量标注请用点云；其余形状共用工具 / 锚点编辑。≥2 万加权图元交互时自动降 shape DPR，停手约 180ms 恢复。
-          </div>
-        </section>
-
-        <section class="d2-block">
-          <div class="d2-label">视图 / 选择</div>
-          <div class="d2-grid d2-grid-2">
-            <button class="d2-btn" @click="goHome">回首页</button>
-            <button class="d2-btn" @click="copyShapes">复制 shapes</button>
-            <button class="d2-btn" @click="selectFirst">选中首个</button>
-            <button class="d2-btn" @click="cancelSelect">取消选择</button>
-            <button class="d2-btn danger" @click="deleteSelected">删除选中</button>
-            <button class="d2-btn" @click="clearShapes">清空可编辑</button>
-          </div>
-          <div class="d2-toggle-row">
-            <div>
-              <div class="d2-toggle-title">只读模式</div>
-              <div class="d2-toggle-desc">开启后不可编辑或选中标注</div>
-            </div>
-            <button
-              class="d2-toggle"
-              :class="{ on: state.readonly }"
-              role="switch"
-              :aria-checked="state.readonly"
-              aria-label="只读模式"
-              @click="setReadonly(!state.readonly)"
-            >
-              <span class="d2-toggle-knob"></span>
-            </button>
-          </div>
-          <button class="d2-btn danger-ghost full" style="margin-top: 8px" @click="clearAll">清空全部</button>
-        </section>
-
-        <section v-if="state.hoverPoint || state.selectedCloud" class="d2-block">
-          <div class="d2-label">点信息</div>
-          <div v-if="state.hoverPoint" class="d2-hover">
-            读取点 #{{ state.hoverPoint.index }} · {{ state.hoverPoint.color || '' }} · ({{ state.hoverPoint.x.toFixed(1) }}, {{ state.hoverPoint.y.toFixed(1) }})
-          </div>
-          <div v-if="state.selectedCloud" class="d2-hover">
-            已点击只读点 #{{ state.selectedCloud.index }}（仅查看，不参与编辑）
           </div>
         </section>
       </aside>
@@ -1056,6 +1070,7 @@ onBeforeUnmount(() => {
 .d2-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .d2-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .d2-grid-4 .d2-btn { padding: 0 3px; }
+.d2-divider { height: 1px; background: #1a2736; margin: 10px 0; }
 .d2-btn {
   box-sizing: border-box; height: 28px; padding: 0 9px; border-radius: 7px;
   cursor: pointer; font-size: 11.5px; font-family: inherit; white-space: nowrap;
@@ -1077,7 +1092,6 @@ onBeforeUnmount(() => {
   border-radius: 9px; border: 1px solid #1a2736; background: #0c131c;
 }
 .d2-cloud-opts.disabled { opacity: 0.55; pointer-events: none; }
-.d2-cloud-opts :deep(.n-checkbox__label) { color: #a3b5c9; font-size: 11px; }
 .d2-seg { display: flex; gap: 0; }
 .d2-seg button {
   flex: 1; height: 26px; padding: 0 6px; font-size: 11px; font-family: inherit; cursor: pointer;
@@ -1111,6 +1125,10 @@ onBeforeUnmount(() => {
 .d2-toggle.on { background: linear-gradient(135deg, #2a8fc0, #4c6ad6 60%, #b14bb5); border-color: #6fa9df; }
 .d2-toggle.on .d2-toggle-knob { transform: translateX(16px); background: #fff; }
 .d2-toggle:focus-visible { outline: 2px solid #6fd5ff; outline-offset: 2px; }
+.d2-switch-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 11px; color: #a8b9cc;
+}
 .d2-filter { margin-top: 9px; padding-top: 8px; border-top: 1px solid #1a2736; }
 .d2-filter-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .d2-link { border: 0; background: transparent; color: #7dc7f5; cursor: pointer; font-size: 11px; padding: 0; }
@@ -1129,8 +1147,6 @@ onBeforeUnmount(() => {
 .d2-cat b { font-weight: 500; color: #a8b9cb; }
 .d2-query { margin-top: 9px; padding-top: 8px; border-top: 1px solid #1a2736; }
 .d2-query.disabled { opacity: 0.55; pointer-events: none; }
-.d2-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #a8b7c9; }
-.d2-check input { accent-color: #45c8ff; }
 .d2-select {
   box-sizing: border-box; height: 28px; padding: 0 5px; font-size: 11px; font-family: inherit;
   background: #131d2a; color: #b8c6d7; border: 1px solid #26374b; border-radius: 7px;
