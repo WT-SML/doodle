@@ -1,0 +1,174 @@
+// Deterministic demo data for Doodle 2.0 (no UUID strings; numeric ids only).
+export const PALETTE = [
+  "#ff5d6c",
+  "#ffb454",
+  "#ffe66d",
+  "#9be564",
+  "#45e0b0",
+  "#45c8ff",
+  "#8a9bff",
+  "#d18bff",
+]
+const RGB = PALETTE.map((hex) => {
+  const v = parseInt(hex.slice(1), 16)
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
+})
+
+export function mulberry32(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// Eight color territories, normalised to any image size. Deterministic and
+// quick to evaluate for 1M points (no per-point nearest-site loop over 8).
+function colorFor(x, y, w, h, rnd) {
+  if (rnd() < 0.1) return (rnd() * 8) | 0
+  const nx = x / w
+  const ny = y / h
+  const ang = Math.atan2(ny - 0.5, nx - 0.5) + Math.PI
+  const ring = Math.hypot(nx - 0.5, ny - 0.5)
+  const k = Math.floor((ang / (Math.PI * 2)) * 8 + ring * 1.8) % 8
+  return k < 0 ? k + 8 : k
+}
+
+/** Seeded 1M-scale read-only point cloud: Float32Array positions + RGBA Uint8Array. */
+export function generatePointCloud(count, width, height, seed = 0xd00d2026) {
+  const rnd = mulberry32(seed)
+  const positions = new Float32Array(count * 2)
+  const colors = new Uint8Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    const x = rnd() * width
+    const y = rnd() * height
+    positions[i * 2] = x
+    positions[i * 2 + 1] = y
+    const c = RGB[colorFor(x, y, width, height, rnd)]
+    colors[i * 4] = c[0]
+    colors[i * 4 + 1] = c[1]
+    colors[i * 4 + 2] = c[2]
+    colors[i * 4 + 3] = 255
+  }
+  return { positions, colors, count }
+}
+
+let nextId = 1
+export function resetIds() {
+  nextId = 1
+}
+function id() {
+  return nextId++
+}
+
+export function randomEditablePoints(count, width, height, seed = 1001) {
+  const rnd = mulberry32(seed)
+  const out = []
+  for (let i = 0; i < count; i++) {
+    out.push({
+      id: id(),
+      type: "point",
+      pos: [rnd() * width, rnd() * height],
+      color: PALETTE[(rnd() * 8) | 0],
+    })
+  }
+  return out
+}
+
+export function randomRects(count, width, height, seed = 2001, size = [36, 110]) {
+  const rnd = mulberry32(seed)
+  const out = []
+  for (let i = 0; i < count; i++) {
+    const w = size[0] + rnd() * (size[1] - size[0])
+    const h = size[0] * 0.65 + rnd() * (size[1] - size[0]) * 0.65
+    out.push({
+      id: id(),
+      type: "rect",
+      pos: [rnd() * (width - w), rnd() * (height - h), w, h],
+      color: PALETTE[(rnd() * 8) | 0],
+    })
+  }
+  return out
+}
+
+/** Editable mixed primitives + a few polygons/paths — for 10k editing/60fps demo. */
+export function randomMixed(count, width, height, seed = 3001) {
+  const rnd = mulberry32(seed)
+  const out = []
+  for (let i = 0; i < count; i++) {
+    const color = PALETTE[(rnd() * 8) | 0]
+    const u = rnd()
+    const x = rnd() * width
+    const y = rnd() * height
+    if (u < 0.36) {
+      const w = 18 + rnd() * 92
+      const h = 12 + rnd() * 66
+      out.push({ id: id(), type: "rect", pos: [x, y, w, h], color })
+    } else if (u < 0.56) {
+      out.push({ id: id(), type: "circle", pos: [x, y, 8 + rnd() * 38], color })
+    } else if (u < 0.7) {
+      out.push({ id: id(), type: "ellipse", pos: [x, y, 12 + rnd() * 50, 6 + rnd() * 30], color })
+    } else if (u < 0.82) {
+      const a = rnd() * Math.PI * 2
+      const len = 30 + rnd() * 130
+      out.push({
+        id: id(),
+        type: "line",
+        pos: [x - Math.cos(a) * len * 0.5, y - Math.sin(a) * len * 0.5, x + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5],
+        color,
+      })
+    } else if (u < 0.9) {
+      const a = rnd() * Math.PI * 2
+      const len = 40 + rnd() * 110
+      out.push({
+        id: id(),
+        type: "arrow_line",
+        pos: [x - Math.cos(a) * len * 0.5, y - Math.sin(a) * len * 0.5, x + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5],
+        color,
+      })
+    } else if (u < 0.96) {
+      const n = 3 + ((rnd() * 4) | 0)
+      const r = 14 + rnd() * 42
+      const pos = []
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + rnd() * 0.35
+        pos.push(x + Math.cos(a) * r, y + Math.sin(a) * r)
+      }
+      out.push({ id: id(), type: "polygon", pos, color })
+    } else {
+      const n = 4 + ((rnd() * 5) | 0)
+      const pos = []
+      for (let k = 0; k < n; k++) {
+        pos.push(x + (rnd() - 0.5) * 100, y + (rnd() - 0.5) * 70)
+      }
+      out.push({ id: id(), type: "path", pos, color })
+    }
+  }
+  return out
+}
+
+/** A compact showcase containing every v2 editable shape type (all numeric ids). */
+export function showcaseShapes(width = 4096, height = 4096) {
+  const sx = width / 4096
+  const sy = height / 4096
+  const p = (x, y) => [x * sx, y * sy]
+  const R = (x, y, w, h) => [...p(x, y), w * sx, h * sy]
+  const out = [
+    { id: id(), type: "rect", pos: R(1160, 1170, 760, 440), color: "#ffe66d" },
+    { id: id(), type: "polygon", pos: [...p(1870, 1620), ...p(2240, 1510), ...p(2370, 1880), ...p(2050, 2110), ...p(1710, 1930)], color: "#9be564" },
+    { id: id(), type: "circle", pos: [...p(2700, 1700), 210 * sx], color: "#45c8ff" },
+    { id: id(), type: "ellipse", pos: [...p(1320, 2500), 250 * sx, 130 * sy], color: "#ffb454" },
+    { id: id(), type: "line", pos: [...p(900, 3080), ...p(1880, 3220)], color: "#d18bff" },
+    { id: id(), type: "arrow_line", pos: [...p(1950, 3100), ...p(3000, 3100)], color: "#ff5d6c" },
+    { id: id(), type: "path", pos: [...p(2040, 2320), ...p(2180, 2250), ...p(2280, 2410), ...p(2450, 2340), ...p(2600, 2520)], color: "#45e0b0" },
+    { id: id(), type: "closed_path", pos: [...p(3000, 2200), ...p(3330, 2080), ...p(3450, 2400), ...p(3150, 2580)], color: "#8a9bff" },
+    { id: id(), type: "point", pos: p(2500, 2800), color: "#ff5d6c" },
+    { id: id(), type: "point", pos: p(2452, 2868), color: "#45c8ff" },
+    { id: id(), type: "point", pos: p(2620, 2904), color: "#9be564" },
+    { id: id(), type: "point", pos: p(2380, 2740), color: "#ffe66d" },
+  ]
+  return out
+}

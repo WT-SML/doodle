@@ -9,6 +9,10 @@ lerna-debug.log*
 
 node_modules
 *.local
+.vite-cache
+
+# Final Doodle 2.0 acceptance log is referenced by research/v2-acceptance/REPORT.md
+!research/v2-acceptance/run.log
 
 # Editor directories and files
 .vscode/*

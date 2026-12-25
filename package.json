@@ -8,6 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "build-doodle": "rollup -c",
+    "build-doodle2": "rollup -c rollup.v2.config.js",
+    "test-doodle2": "node doodle2/tests/point-cloud.test.mjs && node doodle2/tests/edit-smoke.mjs && node doodle2/tests/point-smoke.mjs && node doodle2/tests/shape-smoke.mjs",
+    "verify-doodle2": "node research/v2-acceptance/run.mjs",
     "publish": "copy README.md doodle-dist\\ /Y && cd doodle-dist && npm publish",
     "patch": "cd doodle-dist && npm version patch",
     "login": "cd doodle-dist && npm login"

@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doodle 2.0 · point cloud smoke harness</title>
+  <link rel="icon" href="data:," />
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #05080f; }
+    #gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; left: 10px; bottom: 8px; color: #8fa6cc;
+      font: 11px/1.4 ui-monospace, Consolas, monospace;
+      background: rgba(4, 8, 16, .62); border: 1px solid rgba(120, 160, 255, .22);
+      border-radius: 6px; padding: 4px 8px; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="hud">doodle2 point-bench · waiting for driver…</div>
+  <script type="module">
+    import { buildPointCloud } from "../point-cloud.js"
+    import { PointCloudRenderer } from "../point-renderer.js"
+
+    const canvas = document.getElementById("gl")
+    const hud = document.getElementById("hud")
+    const now = () => performance.now()
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    const rafOnce = () => new Promise((r) => requestAnimationFrame(r))
+
+    function mulberry32(seed) {
+      let a = seed >>> 0
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0
+        let t = a
+        t = Math.imul(t ^ (t >>> 15), t | 1)
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+      }
+    }
+
+    // 8-colour demo palette as 0xRRGGBB (same colours as the Doodle 2.0 demo data).
+    const PAL = [0xff5d6c, 0xffb454, 0xffe66d, 0x9be564, 0x45e0b0, 0x45c8ff, 0x8a9bff, 0xd18bff]
+    const WORLD = 4096
+
+    /** 1M uniform seeded cloud: Float32Array positions + Uint32Array 0xRRGGBB colours. */
+    function generate(n, seed = 0xd00d2026, w = WORLD, h = WORLD) {
+      const rnd = mulberry32(seed)
+      const positions = new Float32Array(n * 2)
+      const colors = new Uint32Array(n)
+      for (let i = 0; i < n; i++) {
+        const x = rnd() * w, y = rnd() * h
+        positions[2 * i] = x
+        positions[2 * i + 1] = y
+        const ang = Math.atan2(y - h / 2, x - w / 2) + Math.PI
+        const ring = Math.hypot(x - w / 2, y - h / 2) / Math.max(w, h)
+        colors[i] = PAL[Math.floor((ang / (Math.PI * 2)) * 8 + ring * 1.8) % 8]
+      }
+      return { positions, colors }
+    }
+
+    const cssW = () => window.innerWidth
+    const cssH = () => window.innerHeight
+    const homeScale = () => Math.min(cssW(), cssH()) / WORLD
+
+    /** Affine camera: fit/zoom around world centre; optional rotation (deg) then flip. */
+    function makeCam(zoom = 1, cx = WORLD / 2, cy = WORLD / 2, rotationDeg = 0, flip = false) {
+      const s = homeScale() * zoom
+      const r = (rotationDeg * Math.PI) / 180
+      const cs = Math.cos(r), sn = Math.sin(r)
+      let m00 = cs * s, m01 = -sn * s, m10 = sn * s, m11 = cs * s
+      let tx = cssW() / 2 - (m00 * cx + m01 * cy)
+      let ty = cssH() / 2 - (m10 * cx + m11 * cy)
+      if (flip) { m00 = -m00; m01 = -m01; tx = cssW() - tx }
+      return { m00, m01, m10, m11, tx, ty, scale: s, rotation: rotationDeg, flipped: flip }
+    }
+    function worldToCss(cam, x, y) {
+      return { x: cam.m00 * x + cam.m01 * y + cam.tx, y: cam.m10 * x + cam.m11 * y + cam.ty }
+    }
+
+    function summarize(a) {
+      if (!a || !a.length) return null
+      const n = a.length
+      const s = Array.from(a).sort((x, y) => x - y)
+      let sum = 0
+      for (let i = 0; i < n; i++) sum += a[i]
+      const pct = (q) => s[Math.min(n - 1, Math.max(0, Math.ceil(q * n) - 1))]
+      return { n, mean: sum / n, p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), min: s[0], max: s[n - 1] }
+    }
+    function intervalsOf(stamps) {
+      const out = new Array(Math.max(0, stamps.length - 1))
+      for (let i = 1; i < stamps.length; i++) out[i - 1] = stamps[i] - stamps[i - 1]
+      return out
+    }
+
+    /** Run n rAF frames; each callback returns renderer.render() stats. */
+    async function runRaf(n, fn) {
+      const stamps = new Array(n)
+      const renderMs = new Array(n)
+      const results = new Array(n)
+      await new Promise((resolve) => {
+        let i = 0
+        function tick(t) {
+          stamps[i] = t
+          const t0 = now()
+          results[i] = fn(i, t)
+          renderMs[i] = now() - t0
+          i++
+          if (i < n) requestAnimationFrame(tick)
+          else resolve()
+        }
+        requestAnimationFrame(tick)
+      })
+      return { stamps, intervals: intervalsOf(stamps), renderMs, results }
+    }
+
+    let renderer = null
+    let dataset = null
+    let info = null
+    let baseFormat = "u32"
+
+    async function init({ n = 1000000, seed = 0xd00d2026, format = "u32", dpr = null } = {}) {
+      baseFormat = format
+      const tGen0 = now()
+      let positions, colors, input
+      if (format === "rgba") {
+        const g = generate(n, seed)
+        positions = g.positions
+        colors = new Uint8Array(n * 4)
+        for (let i = 0; i < n; i++) {
+          const v = g.colors[i]
+          colors[4 * i] = (v >> 16) & 255; colors[4 * i + 1] = (v >> 8) & 255; colors[4 * i + 2] = v & 255; colors[4 * i + 3] = 255
+        }
+        input = { positions, colors }
+      } else {
+        const g = generate(n, seed)
+        positions = g.positions; colors = g.colors
+        input = { positions, colors }
+      }
+      const genMs = now() - tGen0
+
+      const tBuild = now()
+      const ds = buildPointCloud(input, { width: WORLD, height: WORLD, seed, maxPalette: 64 })
+      const buildMs = now() - tBuild
+      dataset = ds
+
+      if (!renderer) {
+        renderer = new PointCloudRenderer(canvas, { pointSize: 4, density: true, lodThresholdPx: 13, lod: true })
+      }
+      renderer.resize(cssW(), cssH(), window.devicePixelRatio || 1)
+      renderer.setCamera(makeCam(1))
+      const tSet = now()
+      const upload = renderer.setDataset(ds)
+      renderer.gl.finish()
+      const tUpload = now()
+      const firstStats = renderer.render()
+      renderer.gl.finish()
+      const firstMs = now() - tUpload
+      const coldMs = buildMs + (upload.uploadMs || 0) + firstMs
+      info = {
+        n, dpr: window.devicePixelRatio || 1, format,
+        cssW: cssW(), cssH: cssH(), pixelW: canvas.width, pixelH: canvas.height,
+        genMs, buildMs, uploadMs: upload.uploadMs, submitMs: upload.submitMs, firstMs, coldMs,
+        gpuBytes: upload.gpuBytes, bufferCount: upload.bufferCount, vaoCount: upload.vaoCount, chunkCount: upload.chunkCount,
+        bounds: ds.bounds, lodCells: ds.lodCells, paletteSize: ds.paletteSize, uniqueColors: ds.uniqueColors,
+        colorStats: ds.colorStats, timings: ds.timings, bytes: ds.bytes, fidelity: ds.fidelity,
+        firstStats, upload,
+      }
+      hud.textContent = `n=${n.toLocaleString()} DPR${window.devicePixelRatio} ${canvas.width}×${canvas.height}px · build ${buildMs.toFixed(0)}ms · upload ${upload.uploadMs.toFixed(1)}ms · first ${firstMs.toFixed(1)}ms · cold ${coldMs.toFixed(0)}ms`
+      return info
+    }
+
+    const SCENARIO_FRAMES = { static: 12, pan: 40, zoom: 40 }
+
+    /** One LOD/exact scenario: static + continuous pan + continuous zoom (rAF frame intervals). */
+    async function measureScenario({ mode = "auto", zoom = 1, frames = SCENARIO_FRAMES } = {}) {
+      if (!renderer || !dataset) throw new Error("init first")
+      const r = renderer
+      r.setMode(mode)
+      r.setCamera(makeCam(zoom))
+      r.resetSelection()
+      r.setHover?.(null)
+      r.setSelection?.(null)
+      for (let i = 0; i < 3; i++) { await rafOnce(); r.render() }
+      const info0 = r.getLastStats()
+
+      const staticRun = await runRaf(frames.static, () => r.render())
+      const panRun = await runRaf(frames.pan, (i) => {
+        const phase = (i / Math.max(1, frames.pan - 1)) * Math.PI * 2
+        const s = homeScale() * zoom
+        const dxCss = 0.17 * cssW() * Math.sin(phase)
+        const dyCss = 0.06 * cssH() * Math.sin(phase * 2)
+        r.setCamera(makeCam(zoom, WORLD / 2 + dxCss / s, WORLD / 2 + dyCss / s))
+        return r.render()
+      })
+      const zoomRun = await runRaf(frames.zoom, (i) => {
+        const phase = i / Math.max(1, frames.zoom - 1)
+        const z = zoom * Math.exp(0.22 * Math.sin(phase * 2 * Math.PI))
+        r.setCamera(makeCam(z))
+        return r.render()
+      })
+      r.setCamera(makeCam(zoom))
+      const endStats = r.render()
+      const panInst = panRun.results.map((s) => s.instances)
+      const zoomInst = zoomRun.results.map((s) => s.instances)
+      return {
+        mode, zoom,
+        layer: info0.kind, cell: info0.cell, level: info0.level,
+        instances: info0.instances, visibleChunks: info0.visibleChunks, totalChunks: info0.totalChunks,
+        runs: info0.runs, drawCalls: info0.drawCalls, layerPoints: info0.layerPoints, totalPoints: info0.totalPoints,
+        dpr: window.devicePixelRatio || 1, cssW: cssW(), cssH: cssH(), pixelW: canvas.width, pixelH: canvas.height,
+        static: {
+          frames: frames.static,
+          interval: summarize(staticRun.intervals),
+          renderMs: summarize(staticRun.renderMs),
+          instances: [...new Set(staticRun.results.map((s) => s.instances))],
+        },
+        pan: {
+          frames: frames.pan,
+          interval: summarize(panRun.intervals),
+          renderMs: summarize(panRun.renderMs),
+          instances: { min: Math.min(...panInst), max: Math.max(...panInst) },
+          drawCalls: { min: Math.min(...panRun.results.map((s) => s.drawCalls)), max: Math.max(...panRun.results.map((s) => s.drawCalls)) },
+          bufferUploads: 0, // not instrumented here; production render path issues no bufferData after setDataset
+        },
+        zoom: {
+          frames: frames.zoom,
+          interval: summarize(zoomRun.intervals),
+          renderMs: summarize(zoomRun.renderMs),
+          instances: { min: Math.min(...zoomInst), max: Math.max(...zoomInst) },
+          layersSeen: [...new Set(zoomRun.results.map((s) => (s.kind === "exact" ? "exact" : "cell" + s.cell)))],
+        },
+        endLayer: endStats.kind,
+      }
+    }
+
+    /** exact @ home — heavy; fixed small frame count so the smoke never hangs. */
+    async function measureExactHome({ frames = 6 } = {}) {
+      const r = renderer
+      r.setMode("exact")
+      r.setCamera(makeCam(1))
+      r.render()
+      await rafOnce()
+      r.render()
+      const run = await runRaf(frames, () => r.render())
+      const st = r.getLastStats()
+      return {
+        mode: "exact", zoom: 1, layer: st.kind, instances: st.instances, runs: st.runs, drawCalls: st.drawCalls,
+        frames,
+        interval: summarize(run.intervals), renderMs: summarize(run.renderMs),
+        staticInterval: summarize(run.intervals),
+      }
+    }
+
+    async function testPick() {
+      const r = renderer
+      r.setMode("auto"); r.setCamera(makeCam(1)); r.resetSelection(); r.render()
+      await rafOnce(); r.render()
+      const cam = makeCam(1)
+      const hit = r.pick(cssW() / 2, cssH() / 2, 10)
+      const hit8 = (() => {
+        r.setCamera(makeCam(8)); r.resetSelection(); r.render()
+        return r.pick(cssW() / 2, cssH() / 2, 10)
+      })()
+      r.setCamera(makeCam(1)); r.resetSelection(); r.render()
+      const screen = hit ? worldToCss(cam, hit.x, hit.y) : null
+      return {
+        zoom1: hit ? {
+          index: hit.index, sourceIndex: hit.sourceIndex, x: hit.x, y: hit.y, color: hit.color, colorInt: hit.colorInt,
+          rgba: hit.rgba, distance: hit.distance, distCss: hit.distCss, checked: hit.checked, queryMs: hit.queryMs,
+          screen, roundtripCssError: Math.hypot(screen.x - cssW() / 2, screen.y - cssH() / 2),
+        } : null,
+        zoom8: hit8 ? { index: hit8.index, checked: hit8.checked, queryMs: hit8.queryMs, color: hit8.color, distCss: hit8.distCss } : null,
+      }
+    }
+
+    async function testRotationFlip() {
+      const r = renderer
+      const cam = makeCam(2, WORLD / 2, WORLD / 2, 30, true)
+      r.setMode("auto"); r.setCamera(cam); r.resetSelection()
+      r.render()
+      await rafOnce(); r.render()
+      const st = r.getLastStats()
+      const hit = r.pick(cssW() / 2, cssH() / 2, 12)
+      const screen = hit ? worldToCss(cam, hit.x, hit.y) : null
+      const err = screen ? Math.hypot(screen.x - cssW() / 2, screen.y - cssH() / 2) : null
+      // reset to home for subsequent tests
+      r.setCamera(makeCam(1)); r.resetSelection(); r.render()
+      return {
+        camera: { m00: cam.m00, m01: cam.m01, m10: cam.m10, m11: cam.m11, tx: cam.tx, ty: cam.ty, rotation: 30, flipped: true },
+        kind: st.kind, cell: st.cell, instances: st.instances, runs: st.runs,
+        hit: hit ? { index: hit.index, x: hit.x, y: hit.y, color: hit.color, checked: hit.checked } : null,
+        roundtripCssError: err,
+      }
+    }
+
+    async function testContextLoss() {
+      const r = renderer
+      const gl = r.gl
+      const ext = gl.getExtension("WEBGL_lose_context")
+      if (!ext) return { skipped: true }
+      const before = r.getState()
+      ext.loseContext()
+      await sleep(250)
+      const during = r.getState()
+      const lostStats = r.render()
+      ext.restoreContext()
+      let after = null
+      for (let i = 0; i < 80; i++) {
+        await sleep(50)
+        after = r.getState()
+        if (!after.contextLost && after.contextRestoredCount > before.contextRestoredCount) break
+      }
+      await sleep(200)
+      const restoredStats = r.render()
+      const final = r.getState()
+      return {
+        supported: true,
+        before: { contextLostCount: before.contextLostCount, contextRestoredCount: before.contextRestoredCount },
+        during: { contextLost: during.contextLost, lostStatsRendered: lostStats.rendered, lostStatsKind: lostStats.kind },
+        after: {
+          contextLost: after?.contextLost,
+          contextLostCount: after?.contextLostCount,
+          contextRestoredCount: after?.contextRestoredCount,
+          restored: !!after && !after.contextLost && after.contextRestoredCount > before.contextRestoredCount,
+          autoRestoredInstances: after?.instances ?? 0,
+          renderInstances: restoredStats.instances,
+          renderKind: restoredStats.kind,
+          gpuBytes: final.gpuBytes,
+        },
+      }
+    }
+
+    /** Non-square, negative-origin bounds + Uint8 RGBA input — production generic path check. */
+    async function testFormats() {
+      const r = renderer
+      const n = 12000
+      const rnd = mulberry32(777)
+      const minX = -150, minY = 75, w = 1800, h = 700
+      const positions = new Float32Array(n * 2)
+      const colors = new Uint8Array(n * 4)
+      const palette = [[255, 93, 108], [69, 200, 255], [155, 229, 100], [255, 180, 84], [209, 139, 255]]
+      for (let i = 0; i < n; i++) {
+        positions[2 * i] = minX + rnd() * w
+        positions[2 * i + 1] = minY + rnd() * h
+        const c = palette[i % palette.length]
+        colors[4 * i] = c[0]; colors[4 * i + 1] = c[1]; colors[4 * i + 2] = c[2]; colors[4 * i + 3] = 255
+      }
+      const ds = buildPointCloud({ positions, colors })
+      r.setDataset(ds)
+      r.setMode("exact")
+      const s = Math.min(cssW() / ds.bounds.width, cssH() / ds.bounds.height) * 0.85
+      const cx = (ds.bounds.minX + ds.bounds.maxX) / 2
+      const cy = (ds.bounds.minY + ds.bounds.maxY) / 2
+      const cam = { m00: s, m01: 0, m10: 0, m11: s, tx: cssW() / 2 - s * cx, ty: cssH() / 2 - s * cy, scale: s }
+      r.setCamera(cam)
+      const st = r.render()
+      const hit = r.pick(cssW() / 2, cssH() / 2, 24)
+      const screen = hit ? worldToCss(cam, hit.x, hit.y) : null
+      const bnd = ds.bounds
+      const out = {
+        n: ds.n,
+        bounds: ds.bounds,
+        uniqueColors: ds.uniqueColors,
+        paletteSize: ds.paletteSize,
+        otherCount: ds.otherCount,
+        colorMode: ds.colorMode,
+        lodCells: ds.lodCells,
+        layer: st.kind,
+        instances: st.instances,
+        runs: st.runs,
+        hit: hit ? { index: hit.index, sourceIndex: hit.sourceIndex, x: hit.x, y: hit.y, color: hit.color, checked: hit.checked, queryMs: hit.queryMs } : null,
+        roundtripCssError: screen ? Math.hypot(screen.x - cssW() / 2, screen.y - cssH() / 2) : null,
+        ok: !!hit && ds.n === n && st.instances === n && bnd.minX >= minX - 1e-3 && bnd.maxX <= minX + w + 1e-3 &&
+          bnd.minY >= minY - 1e-3 && bnd.maxY <= minY + h + 1e-3 && bnd.width > w * 0.94 && bnd.height > h * 0.9,
+      }
+      // restore the main 1M dataset so the page is left in a normal state
+      if (dataset && dataset !== ds) {
+        r.resize(cssW(), cssH(), window.devicePixelRatio || 1)
+        r.setCamera(makeCam(1)); r.setMode("auto"); r.setDataset(dataset); r.render()
+      }
+      return out
+    }
+
+    window.__pointBench = {
+      init, measureScenario, measureExactHome, testPick, testRotationFlip, testContextLoss, testFormats,
+      meta: () => ({
+        dpr: window.devicePixelRatio || 1, cssW: cssW(), cssH: cssH(), pixelW: canvas.width, pixelH: canvas.height,
+        ua: navigator.userAgent, gpu: renderer?.getState?.().device || null,
+        webgl2: !!renderer,
+      }),
+      state: () => (renderer ? renderer.getState() : null),
+    }
+    window.__pointBenchReady = true
+    hud.textContent = "point-bench ready"
+  </script>
+</body>
+</html>
