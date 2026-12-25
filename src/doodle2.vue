@@ -322,11 +322,6 @@ function setReadonly(v) {
   state.readonly = v
   state.doodle?.setReadOnly(v)
 }
-function clearAll() {
-  state.doodle?.clearAll()
-  resetCloudUi()
-  state.stats = state.doodle?.getStats() || null
-}
 function clearShapes() {
   state.doodle?.clearShapes()
 }
@@ -635,23 +630,10 @@ function beginRotateDrag(e) {
   window.addEventListener("pointerup", endRotateDrag)
   window.addEventListener("pointercancel", endRotateDrag)
 }
-function selectFirst() {
-  const s = state.doodle?.shapes[0]
-  if (s) state.doodle.selectShape(s)
-}
-function cancelSelect() {
-  state.doodle?.cancelSelectShape()
-}
-function deleteSelected() {
-  const d = state.doodle
-  if (!d?.tempShape) return
-  d.removeShape(d.tempShape)
-  state.stats = d.getStats()
-}
 function copyShapes() {
   const json = JSON.stringify(state.doodle.getShapes())
   navigator.clipboard?.writeText(json).then(
-    () => message.success("已复制可编辑 shapes"),
+    () => message.success("已复制标注信息"),
     () => message.error("复制失败"),
   )
 }
@@ -706,12 +688,8 @@ onBeforeUnmount(() => {
           </div>
           <div class="d2-divider"></div>
           <div class="d2-grid d2-grid-2">
-            <button class="d2-btn" @click="copyShapes">复制 shapes</button>
-            <button class="d2-btn" @click="selectFirst">选中首个</button>
-            <button class="d2-btn" @click="cancelSelect">取消选择</button>
-            <button class="d2-btn danger" @click="deleteSelected">删除选中</button>
-            <button class="d2-btn" @click="clearShapes">清空可编辑</button>
-            <button class="d2-btn danger-ghost" @click="clearAll">清空全部</button>
+            <button class="d2-btn" @click="copyShapes">复制标注信息</button>
+            <button class="d2-btn danger-ghost" @click="clearShapes">清空</button>
           </div>
           <div class="d2-toggle-row">
             <div>
