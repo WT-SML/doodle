@@ -2,7 +2,7 @@
 import { onMounted, onBeforeUnmount, reactive, ref, markRaw, computed, nextTick } from "vue"
 import osd from "openseadragon"
 import _ from "lodash"
-import { NCheckbox, NColorPicker, NSlider, NSwitch, useMessage } from "naive-ui"
+import { NCheckbox, NColorPicker, NSlider, useMessage } from "naive-ui"
 import {
   Hand,
   Square,
@@ -697,7 +697,7 @@ onBeforeUnmount(() => {
       <aside class="d2-side">
         <section class="d2-block">
           <div class="d2-label">百万点只读云</div>
-          <div class="d2-row d2-gap">
+          <div class="d2-grid d2-grid-4">
             <button class="d2-btn primary" :disabled="!!state.busy" @click="loadCloud(1000000)">1M</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="loadCloud(100000)">100k</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="loadCloud(10000)">10k</button>
@@ -721,7 +721,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="state.categories.length" class="d2-filter">
             <div class="d2-filter-head">
-              <span class="d2-label" style="margin: 0">类别筛选（颜色调色板）</span>
+              <span class="d2-label" style="margin: 0">类别筛选</span>
               <button class="d2-link" @click="selectAllCategories">全选</button>
             </div>
             <div class="d2-cats">
@@ -744,7 +744,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="d2-query" :class="{ disabled: !cloudLoaded }">
-            <div class="d2-label" style="margin-top: 2px">属性查询（在 base 点云上）</div>
+            <div class="d2-label" style="margin-top: 2px">属性查询</div>
             <div class="d2-row d2-gap d2-wrap">
               <label class="d2-check"><input v-model="state.queryVisible" type="checkbox" /> 仅当前视野</label>
               <select v-model="state.queryWhere" class="d2-select">
@@ -770,8 +770,8 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="d2-block">
-          <div class="d2-label">可编辑标注（WebGL2 常驻）</div>
-          <div class="d2-row d2-gap d2-wrap">
+          <div class="d2-label">可编辑标注</div>
+          <div class="d2-grid d2-grid-4">
             <button class="d2-btn" :disabled="!!state.busy" @click="addShowcase">示例</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="addEditablePoints(1000)">1k 点</button>
             <button class="d2-btn" :disabled="!!state.busy" @click="addEditablePoints(10000)">10k 点</button>
@@ -782,27 +782,41 @@ onBeforeUnmount(() => {
             <button class="d2-btn" :disabled="!!state.busy" @click="addMixed(100000)">100k 混合</button>
           </div>
           <div class="d2-note">
-            大量标注请用点云；其余形状与小量点走同一套工具/锚点编辑。DPR2 下 ≥2 万加权图元（100k）交互时自动降 shape 层 DPR 保 60fps，停手约 180ms 后恢复全 DPR2 静帧。
+            大量标注请用点云；其余形状共用工具 / 锚点编辑。≥2 万加权图元交互时自动降 shape DPR，停手约 180ms 恢复。
           </div>
         </section>
 
         <section class="d2-block">
           <div class="d2-label">视图 / 选择</div>
-          <div class="d2-row d2-gap d2-wrap">
+          <div class="d2-grid d2-grid-2">
             <button class="d2-btn" @click="goHome">回首页</button>
+            <button class="d2-btn" @click="copyShapes">复制 shapes</button>
             <button class="d2-btn" @click="selectFirst">选中首个</button>
             <button class="d2-btn" @click="cancelSelect">取消选择</button>
             <button class="d2-btn danger" @click="deleteSelected">删除选中</button>
-            <button class="d2-btn" @click="copyShapes">复制 shapes</button>
+            <button class="d2-btn" @click="clearShapes">清空可编辑</button>
           </div>
-          <div class="d2-row d2-between">
-            <label class="d2-switch"><n-switch :value="state.readonly" size="small" @update:value="setReadonly" /> 只读</label>
-            <button class="d2-btn ghost" @click="clearShapes">清空可编辑</button>
-            <button class="d2-btn ghost" @click="clearAll">清空全部</button>
+          <div class="d2-toggle-row">
+            <div>
+              <div class="d2-toggle-title">只读模式</div>
+              <div class="d2-toggle-desc">开启后不可编辑或选中标注</div>
+            </div>
+            <button
+              class="d2-toggle"
+              :class="{ on: state.readonly }"
+              role="switch"
+              :aria-checked="state.readonly"
+              aria-label="只读模式"
+              @click="setReadonly(!state.readonly)"
+            >
+              <span class="d2-toggle-knob"></span>
+            </button>
           </div>
+          <button class="d2-btn danger-ghost full" style="margin-top: 8px" @click="clearAll">清空全部</button>
         </section>
 
         <section v-if="state.hoverPoint || state.selectedCloud" class="d2-block">
+          <div class="d2-label">点信息</div>
           <div v-if="state.hoverPoint" class="d2-hover">
             读取点 #{{ state.hoverPoint.index }} · {{ state.hoverPoint.color || '' }} · ({{ state.hoverPoint.x.toFixed(1) }}, {{ state.hoverPoint.y.toFixed(1) }})
           </div>
@@ -1010,48 +1024,101 @@ onBeforeUnmount(() => {
 }
 .d2-main { flex: 1; min-height: 0; display: flex; }
 .d2-side {
-  width: 292px; flex-shrink: 0; overflow-y: auto;
-  border-right: 1px solid #202a38; background: #0e131b;
-  padding: 10px 12px 14px;
+  width: 304px; flex-shrink: 0; overflow-y: auto;
+  border-right: 1px solid #192431; background: #0b1119;
+  padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  scrollbar-width: thin; scrollbar-color: #2c3e53 transparent;
 }
-.d2-block { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid #192230; }
-.d2-block:last-child { border-bottom: 0; }
+.d2-side::-webkit-scrollbar { width: 8px; }
+.d2-side::-webkit-scrollbar-thumb { background: #243447; border-radius: 999px; border: 2px solid #0b1119; }
+.d2-side::-webkit-scrollbar-track { background: transparent; }
+.d2-block {
+  padding: 12px;
+  border: 1px solid #1b2838; border-radius: 12px;
+  background: linear-gradient(180deg, #101824 0%, #0d141e 100%);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
 .d2-label { font-size: 11px; color: #8594a8; letter-spacing: 0.4px; margin-bottom: 6px; }
+.d2-block > .d2-label {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 650; color: #a8bdd3; letter-spacing: 0.6px;
+  margin-bottom: 9px;
+}
+.d2-block > .d2-label::before {
+  content: ""; width: 3px; height: 11px; border-radius: 2px; flex-shrink: 0;
+  background: linear-gradient(180deg, #58e6ff, #8a9bff 58%, #ff8aa8);
+}
 .d2-row { display: flex; align-items: center; }
 .d2-gap { gap: 5px; }
 .d2-wrap { flex-wrap: wrap; }
 .d2-between { justify-content: space-between; margin-top: 6px; align-items: center; gap: 4px; }
+.d2-grid { display: grid; gap: 6px; }
+.d2-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.d2-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.d2-grid-4 .d2-btn { padding: 0 3px; }
 .d2-btn {
-  padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px;
-  border: 1px solid #263245; background: #141b26; color: #c5d0df;
+  box-sizing: border-box; height: 28px; padding: 0 9px; border-radius: 7px;
+  cursor: pointer; font-size: 11.5px; font-family: inherit; white-space: nowrap;
+  border: 1px solid #26374b; background: #131d2a; color: #c4d2e2;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
 }
-.d2-btn:hover:not(:disabled) { border-color: #45617e; color: #fff; }
+.d2-btn:hover:not(:disabled) { background: #19283a; border-color: #426486; color: #f2f8ff; }
 .d2-btn:disabled { opacity: 0.4; cursor: default; }
-.d2-btn.primary { background: #1f4f70; border-color: #3b86b8; color: #eaf7ff; }
+.d2-btn.primary { background: linear-gradient(180deg, #2d7eaf, #215d86); border-color: #4a9bca; color: #f2fbff; font-weight: 600; }
+.d2-btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #358dbd, #246a97); border-color: #6ab4dd; }
 .d2-btn.ghost { background: transparent; }
-.d2-btn.danger { border-color: #5b2b33; color: #ffb4bd; background: #25161a; }
-.d2-cloud-opts { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
-.d2-cloud-opts.disabled { opacity: 0.42; pointer-events: none; }
+.d2-btn.danger { border-color: #5b3038; color: #ffb3bc; background: #21151a; }
+.d2-btn.danger:hover:not(:disabled) { border-color: #8e4753; background: #2b1a20; color: #ffd5da; }
+.d2-btn.danger-ghost { border-color: #4a2b33; color: #f5aab3; background: transparent; }
+.d2-btn.danger-ghost:hover:not(:disabled) { border-color: #8e4753; background: #21151a; color: #ffd5da; }
+.d2-btn.full { width: 100%; }
+.d2-cloud-opts {
+  margin-top: 8px; padding: 8px; display: flex; flex-direction: column; gap: 7px;
+  border-radius: 9px; border: 1px solid #1a2736; background: #0c131c;
+}
+.d2-cloud-opts.disabled { opacity: 0.55; pointer-events: none; }
+.d2-cloud-opts :deep(.n-checkbox__label) { color: #a3b5c9; font-size: 11px; }
 .d2-seg { display: flex; gap: 0; }
 .d2-seg button {
-  flex: 1; padding: 5px; font-size: 11px; border: 1px solid #263245; background: #131a25; color: #9cabbd; cursor: pointer;
+  flex: 1; height: 26px; padding: 0 6px; font-size: 11px; font-family: inherit; cursor: pointer;
+  border: 1px solid #26374b; background: #131d2a; color: #93a6ba;
 }
-.d2-seg button:first-child { border-radius: 6px 0 0 6px; }
-.d2-seg button:last-child { border-radius: 0 6px 6px 0; }
-.d2-seg button.active { background: #1c3a53; color: #d9f1ff; border-color: #3d85b7; }
-.d2-slider { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #98a7b9; }
-.d2-slider > span { width: 58px; flex-shrink: 0; }
+.d2-seg button + button { border-left: 0; }
+.d2-seg button:first-child { border-radius: 7px 0 0 7px; }
+.d2-seg button:last-child { border-radius: 0 7px 7px 0; }
+.d2-seg button.active { background: #1b3d56; color: #e3f4ff; border-color: #3d85b7; }
+.d2-slider { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #9bacc0; }
+.d2-slider > span { width: 56px; flex-shrink: 0; }
 .d2-slider :deep(.n-slider) { flex: 1; }
-.d2-note { margin-top: 6px; font-size: 10.5px; line-height: 1.5; color: #6e7d90; }
-.d2-switch { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #b4c1d1; }
-.d2-filter { margin-top: 8px; padding-top: 7px; border-top: 1px dashed #1d2938; }
-.d2-filter-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.d2-note { margin-top: 7px; font-size: 10.5px; line-height: 1.55; color: #71849a; }
+.d2-toggle-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 10px; padding: 8px 10px; border-radius: 9px;
+  border: 1px solid #1d2b3c; background: #0c141e;
+}
+.d2-toggle-title { font-size: 12px; font-weight: 600; color: #d3e0ef; }
+.d2-toggle-desc { margin-top: 2px; font-size: 10px; line-height: 1.35; color: #6f8298; }
+.d2-toggle {
+  position: relative; width: 38px; height: 22px; padding: 0; border-radius: 999px;
+  flex-shrink: 0; cursor: pointer; appearance: none;
+  border: 1px solid #2b3d52; background: #1b2736;
+  transition: background 0.18s, border-color 0.18s;
+}
+.d2-toggle-knob {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #7e90a5; transition: transform 0.18s, background 0.18s;
+}
+.d2-toggle.on { background: linear-gradient(135deg, #2a8fc0, #4c6ad6 60%, #b14bb5); border-color: #6fa9df; }
+.d2-toggle.on .d2-toggle-knob { transform: translateX(16px); background: #fff; }
+.d2-toggle:focus-visible { outline: 2px solid #6fd5ff; outline-offset: 2px; }
+.d2-filter { margin-top: 9px; padding-top: 8px; border-top: 1px solid #1a2736; }
+.d2-filter-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .d2-link { border: 0; background: transparent; color: #7dc7f5; cursor: pointer; font-size: 11px; padding: 0; }
 .d2-link:hover { text-decoration: underline; }
-.d2-cats { display: flex; flex-wrap: wrap; gap: 4px; }
+.d2-cats { display: flex; flex-wrap: wrap; gap: 5px; }
 .d2-cat {
-  display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px; border-radius: 5px;
-  border: 1px solid #222e40; background: #111823; color: #7c8ca0; font-size: 10px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 6px;
+  border: 1px solid #223247; background: #101a26; color: #8094a9; font-size: 10px; cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
 .d2-cat:hover { border-color: #3c5d7b; }
@@ -1060,23 +1127,25 @@ onBeforeUnmount(() => {
 .d2-cat i { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; opacity: 0.45; }
 .d2-cat.active i { opacity: 1; }
 .d2-cat b { font-weight: 500; color: #a8b9cb; }
-.d2-query { margin-top: 8px; padding-top: 7px; border-top: 1px dashed #1d2938; }
-.d2-query.disabled { opacity: 0.45; pointer-events: none; }
+.d2-query { margin-top: 9px; padding-top: 8px; border-top: 1px solid #1a2736; }
+.d2-query.disabled { opacity: 0.55; pointer-events: none; }
 .d2-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #a8b7c9; }
+.d2-check input { accent-color: #45c8ff; }
 .d2-select {
-  background: #131a25; color: #b8c6d7; border: 1px solid #263245; border-radius: 5px;
-  padding: 3px 4px; font-size: 11px; max-width: 170px;
+  box-sizing: border-box; height: 28px; padding: 0 5px; font-size: 11px; font-family: inherit;
+  background: #131d2a; color: #b8c6d7; border: 1px solid #26374b; border-radius: 7px;
+  max-width: 150px; flex: 1; min-width: 90px;
 }
 .d2-err { color: #ffb0b8; }
 .d2-query-result {
-  margin-top: 6px; padding: 5px 7px; border-radius: 6px; font-size: 10.5px; line-height: 1.55;
+  margin-top: 7px; padding: 6px 8px; border-radius: 8px; font-size: 10.5px; line-height: 1.55;
   background: #101b26; border: 1px solid #20364a; color: #9fc2dd; font-variant-numeric: tabular-nums;
 }
 .d2-query-result b { color: #e5f2fd; }
 .d2-query-row { display: flex; align-items: center; gap: 4px; color: #8ca6bd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d2-query-row i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .d2-hover {
-  margin-top: 7px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+  margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 11px; line-height: 1.45;
   background: #11231c; border: 1px solid #1e4a3a; color: #a9ebd0;
 }
 .d2-stage { flex: 1; min-width: 0; position: relative; background: #0a0e14; }
