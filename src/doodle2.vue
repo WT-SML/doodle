@@ -62,7 +62,6 @@ const state = reactive({
   queryBusy: false,
   queryResult: null,
   queryError: "",
-  pathStyle: "v1",
   hoverPoint: null,
   selectedCloud: null,
   stats: null,
@@ -535,13 +534,6 @@ function runQuery() {
   }
 }
 
-function setPathStyle(style) {
-  state.pathStyle = style
-  if (style === "round") state.doodle?.setStrokeStyle({ join: "round", cap: "round", miterLimit: 10 })
-  else state.doodle?.setStrokeStyle({ join: "miter", cap: "butt", miterLimit: 10 })
-  state.stats = state.doodle?.getStats() || state.stats
-}
-
 function setCloudMode(mode) {
   state.cloudMode = mode
   state.doodle?.setPointCloudMode(mode)
@@ -716,13 +708,6 @@ onBeforeUnmount(() => {
 
         <section class="d2-block">
           <div class="d2-label">视图 / 选择</div>
-          <div class="d2-row d2-between" style="margin: 0 0 6px">
-            <span class="d2-label" style="margin: 0">描边样式</span>
-            <div class="d2-seg" style="flex: 1; margin-left: 8px">
-              <button :class="{ active: state.pathStyle === 'v1' }" @click="setPathStyle('v1')">miter / butt</button>
-              <button :class="{ active: state.pathStyle === 'round' }" @click="setPathStyle('round')">round / round</button>
-            </div>
-          </div>
           <div class="d2-row d2-gap d2-wrap">
             <button class="d2-btn" @click="rotate(-5)">↺ 5°</button>
             <button class="d2-btn" @click="rotate(5)">↻ 5°</button>
