@@ -3,7 +3,9 @@ import { onMounted, onBeforeUnmount, reactive, ref, markRaw, computed, nextTick 
 import osd from "openseadragon"
 import _ from "lodash"
 import { NCheckbox, NColorPicker, NSlider, NSwitch, useMessage } from "naive-ui"
+import { Hand, Square, Pentagon, Circle, Ellipse, Spline, Lasso, Minus, ArrowUpRight, CircleDot, Palette } from "@lucide/vue"
 import { createDoodle } from "../doodle2/main.js"
+import { cssToWorld } from "../doodle2/camera.js"
 import { defaultOsdConf } from "./tools/default-osd-conf"
 import {
   PALETTE,
@@ -18,25 +20,30 @@ import {
 const message = useMessage()
 const osdRef = ref(null)
 const fps = ref(0)
-const modeDesc = {
-  move: "移动",
-  rect: "矩形",
-  polygon: "多边形",
-  circle: "圆",
-  ellipse: "椭圆",
-  path: "路径",
-  closed_path: "闭合路径",
-  line: "直线",
-  arrow_line: "箭头",
-  point: "点",
-}
+const quickColorOpen = ref(false)
+const quickColorRef = ref(null)
+const customColorOpen = ref(false)
+const baseUrl = import.meta.env.BASE_URL
+const toolDefs = [
+  { key: "move", label: "移动", icon: Hand },
+  { key: "rect", label: "矩形", icon: Square, sep: true },
+  { key: "polygon", label: "多边形", icon: Pentagon },
+  { key: "circle", label: "圆", icon: Circle },
+  { key: "ellipse", label: "椭圆", icon: Ellipse },
+  { key: "path", label: "路径", icon: Spline, sep: true },
+  { key: "closed_path", label: "闭合路径", icon: Lasso },
+  { key: "line", label: "直线", icon: Minus },
+  { key: "arrow_line", label: "箭头", icon: ArrowUpRight },
+  { key: "point", label: "点", icon: CircleDot, sep: true },
+]
+const shapeTypeLabels = Object.fromEntries(toolDefs.map((t) => [t.key, t.label]))
 
 const state = reactive({
   viewer: null,
   doodle: null,
   ready: false,
   mode: "move",
-  brushColor: "#ff5d6c",
+  brushColor: "#45e0b0",
   readonly: false,
   busy: "",
   busyProgress: null,
@@ -61,10 +68,12 @@ const state = reactive({
   stats: null,
   fps: 0,
   dpr: 1,
+  pointerInside: false,
+  mouseWorld: { x: null, y: null },
+  hoverShapeInfo: null,
 })
 
 const cloudLoaded = computed(() => state.cloudCount > 0)
-const shapeCount = computed(() => state.stats?.shapeCount ?? 0)
 const pointCount = computed(() => state.stats?.pointCloudCount ?? 0)
 const queryWhereOptions = {
   none: "无附加条件",
@@ -73,9 +82,106 @@ const queryWhereOptions = {
   left: "x < 图像宽度 / 2",
 }
 
+function formatZoom(zoom) {
+  if (!Number.isFinite(zoom)) return "—"
+  const n = zoom >= 10 ? Math.round(zoom) : Math.round(zoom * 10) / 10
+  return `${n}X`
+}
+
+function currentZoom() {
+  try {
+    const vp = state.viewer?.viewport
+    const z = vp?.getZoom?.(true)
+    const home = vp?.getHomeZoom?.()
+    if (Number.isFinite(z) && Number.isFinite(home) && home > 0) return z / home
+  } catch {
+    /* ignore */
+  }
+  return NaN
+}
+
+function hoverShapeLabel(info) {
+  if (!info) return "—"
+  const type = shapeTypeLabels[info.type] || info.type || "形状"
+  const id = info.id != null ? ` #${info.id}` : ""
+  const tag = info.tag ? ` · ${info.tag}` : ""
+  return `${type}${id}${tag}`
+}
+
+const statusItems = computed(() => {
+  const s = state.stats
+  const point = s?.point
+  const shape = s?.shape
+  const items = [
+    { key: "帧率", val: `${fps.value} fps`, live: fps.value >= 55 },
+    {
+      key: "点云层",
+      val: point?.kind === "lod" ? `LOD cell=${point.cell}` : point?.kind === "exact" ? "exact" : "未加载",
+    },
+    { key: "提交实例", val: (point?.instances ?? 0).toLocaleString() },
+    { key: "draw calls", val: `${point?.drawCalls ?? "—"} / ${shape?.drawCalls ?? "—"}` },
+    {
+      key: "DPR shape / base",
+      val: `${s?.shapeDpr ?? "—"} / ${s?.dpr ?? state.dpr}${s?.shapeDprMode === "interaction" ? " · 交互自适应" : ""}`,
+    },
+    { key: "render CPU", val: s?.lastRender ? `${s.lastRender.cpuMs.toFixed(2)} ms` : "—" },
+    {
+      key: "图元 / 路径边",
+      val: `${shape?.primitiveInstances ?? "—"} / ${shape?.pathInstances ?? shape?.pathSegments ?? "—"}`,
+    },
+    { key: "缩放", val: formatZoom(currentZoom()) },
+    { key: "形状数", val: (s?.shapeCount ?? 0).toLocaleString() },
+    {
+      key: "点云数（可见 / 总）",
+      val: `${(s?.pointCloudCount ?? 0).toLocaleString()} / ${state.cloudCount.toLocaleString()}`,
+    },
+  ]
+  if (shape?.primitiveInstancesTotal != null) {
+    items.push({
+      key: "图元绘制 / 总",
+      val: `${shape.primitiveInstances?.toLocaleString?.() ?? "—"} / ${shape.primitiveInstancesTotal?.toLocaleString?.() ?? "—"}`,
+    })
+  }
+  items.push({
+    key: "鼠标位置",
+    val:
+      state.pointerInside && Number.isFinite(state.mouseWorld.x)
+        ? `${Math.round(state.mouseWorld.x)}, ${Math.round(state.mouseWorld.y)} px`
+        : "—",
+  })
+  items.push({ key: "命中", val: hoverShapeLabel(state.hoverShapeInfo) })
+  return items
+})
+
 let rafId = 0
 let fpsFrames = 0
 let fpsStart = 0
+
+function syncPointerInfo() {
+  const d = state.doodle
+  if (!d) return
+  const inside = state.pointerInside
+  let nx = null
+  let ny = null
+  if (inside && d.mouse && d.camera) {
+    const w = cssToWorld(d.camera, d.mouse.x, d.mouse.y)
+    if (Number.isFinite(w.x) && Number.isFinite(w.y)) {
+      nx = w.x
+      ny = w.y
+    }
+  }
+  if (state.mouseWorld.x !== nx || state.mouseWorld.y !== ny) state.mouseWorld = { x: nx, y: ny }
+
+  const hs = inside ? d.hoverShape : null
+  const next = hs ? { id: hs.id ?? null, type: hs.type || "", tag: hs.tag == null ? "" : String(hs.tag) } : null
+  const prev = state.hoverShapeInfo
+  if (!next) {
+    if (prev) state.hoverShapeInfo = null
+  } else if (!prev || prev.id !== next.id || prev.type !== next.type || prev.tag !== next.tag) {
+    state.hoverShapeInfo = next
+  }
+}
+
 function tickFps(t) {
   if (!fpsStart) fpsStart = t
   fpsFrames++
@@ -84,6 +190,7 @@ function tickFps(t) {
     fpsFrames = 0
     fpsStart = t
   }
+  syncPointerInfo()
   rafId = requestAnimationFrame(tickFps)
 }
 
@@ -155,6 +262,7 @@ async function initDoodle() {
   state.mode = d.mode
   state.dpr = d.dpr || 1
   state.ready = true
+  d.setBrushColor?.(state.brushColor)
   resetIds()
   d.addShapes(showcaseShapes(state.viewer.source.width, state.viewer.source.height))
 }
@@ -168,6 +276,24 @@ function setBrushColor(c) {
   if (!c) return
   state.brushColor = c
   state.doodle?.setBrushColor(c)
+}
+function pickQuickColor(c) {
+  setBrushColor(c)
+  quickColorOpen.value = false
+}
+function onColorOutside(e) {
+  const t = e.target
+  if (quickColorOpen.value && quickColorRef.value && !quickColorRef.value.contains(t)) quickColorOpen.value = false
+  if (customColorOpen.value) {
+    const insidePicker = t instanceof Element && !!t.closest(".d2-color-picker-wrap, .n-color-picker-panel")
+    if (!insidePicker) customColorOpen.value = false
+  }
+}
+function onColorKeydown(e) {
+  if (e.key === "Escape") {
+    quickColorOpen.value = false
+    customColorOpen.value = false
+  }
 }
 function setReadonly(v) {
   state.readonly = v
@@ -465,10 +591,14 @@ function copyShapes() {
 onMounted(() => {
   initOsd()
   rafId = requestAnimationFrame(tickFps)
+  document.addEventListener("pointerdown", onColorOutside, true)
+  document.addEventListener("keydown", onColorKeydown)
 })
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
+  document.removeEventListener("pointerdown", onColorOutside, true)
+  document.removeEventListener("keydown", onColorKeydown)
   if (statTimer) clearTimeout(statTimer)
   if (filterTimer) clearTimeout(filterTimer)
   state.doodle?.destroy()
@@ -485,60 +615,14 @@ onBeforeUnmount(() => {
   <div class="d2-root">
     <header class="d2-top">
       <div class="d2-brand">
-        <span class="d2-logo">D2</span>
-        <div>
-          <b>Doodle 2.0</b>
-          <span class="d2-sub">WebGL2 · Worker 流式 LOD · 筛选/查询 · DPR 清晰</span>
-        </div>
-      </div>
-      <div class="d2-top-stats">
-        <span class="d2-chip" :class="{ live: fps >= 55 }">rAF {{ fps }} fps</span>
-        <span class="d2-chip">DPR {{ state.dpr }}</span>
-        <span class="d2-chip">shapes {{ shapeCount.toLocaleString() }}</span>
-        <span class="d2-chip">
-          cloud {{ pointCount.toLocaleString() }}<template v-if="state.cloudCount && pointCount !== state.cloudCount"> / {{ state.cloudCount.toLocaleString() }}</template>
-        </span>
+        <img class="d2-logo" :src="baseUrl + 'doodle-logo.svg'" alt="" aria-hidden="true" />
+        <b>Doodle</b>
+        <span class="d2-ver">v2.0.0</span>
       </div>
     </header>
 
     <main class="d2-main">
       <aside class="d2-side">
-        <section class="d2-block">
-          <div class="d2-label">工具</div>
-          <div class="d2-modes">
-            <button
-              v-for="(label, key) in modeDesc"
-              :key="key"
-              class="d2-mode"
-              :class="{ active: state.mode === key }"
-              @click="setMode(key)"
-            >
-              {{ label }}
-            </button>
-          </div>
-          <div class="d2-row">
-            <span class="d2-label">画笔</span>
-            <div class="d2-swatches">
-              <button
-                v-for="c in PALETTE"
-                :key="c"
-                class="d2-swatch"
-                :style="{ background: c }"
-                :class="{ active: state.brushColor.toLowerCase() === c }"
-                @click="setBrushColor(c)"
-              />
-              <n-color-picker
-                :modes="['hex']"
-                :show-alpha="false"
-                size="small"
-                :value="state.brushColor"
-                @update:value="setBrushColor"
-                style="width: 34px"
-              />
-            </div>
-          </div>
-        </section>
-
         <section class="d2-block">
           <div class="d2-label">百万点只读云</div>
           <div class="d2-row d2-gap">
@@ -635,7 +719,7 @@ onBeforeUnmount(() => {
           <div class="d2-row d2-between" style="margin: 0 0 6px">
             <span class="d2-label" style="margin: 0">描边样式</span>
             <div class="d2-seg" style="flex: 1; margin-left: 8px">
-              <button :class="{ active: state.pathStyle === 'v1' }" @click="setPathStyle('v1')">miter / butt（v1）</button>
+              <button :class="{ active: state.pathStyle === 'v1' }" @click="setPathStyle('v1')">miter / butt</button>
               <button :class="{ active: state.pathStyle === 'round' }" @click="setPathStyle('round')">round / round</button>
             </div>
           </div>
@@ -656,27 +740,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section class="d2-block d2-stats">
-          <div class="d2-label">渲染状态</div>
-          <div v-if="state.stats" class="d2-statgrid">
-            <span>点云层</span><b>{{ state.stats.point?.kind === 'lod' ? `LOD cell=${state.stats.point.cell}` : state.stats.point?.kind === 'exact' ? 'exact' : '未加载' }}</b>
-            <span>提交实例</span><b>{{ (state.stats.point?.instances ?? 0).toLocaleString() }}</b>
-            <span>draw calls</span><b>{{ state.stats.point?.drawCalls ?? '—' }} / {{ state.stats.shape?.drawCalls ?? '—' }}</b>
-            <span>DPR shape / base</span>
-            <b>
-              {{ state.stats.shapeDpr ?? '—' }} / {{ state.stats.dpr }}
-              <template v-if="state.stats.shapeDprMode === 'interaction'"> · 交互自适应</template>
-            </b>
-            <span>render CPU</span><b>{{ state.stats.lastRender ? state.stats.lastRender.cpuMs.toFixed(2) + ' ms' : '—' }}</b>
-            <span>图元 / 路径边</span><b>{{ state.stats.shape?.primitiveInstances ?? '—' }} / {{ state.stats.shape?.pathInstances ?? state.stats.shape?.pathSegments ?? '—' }}</b>
-            <span>缩放</span><b>{{ state.stats.camera ? state.stats.camera.scale.toFixed(3) : '—' }} px/px</b>
-            <span>形状数</span><b>{{ state.stats.shapeCount.toLocaleString() }}</b>
-            <span>点云数（可见 / 总）</span><b>{{ state.stats.pointCloudCount.toLocaleString() }} / {{ state.cloudCount.toLocaleString() }}</b>
-            <template v-if="state.stats.shape?.primitiveInstancesTotal != null">
-              <span>图元绘制 / 总</span><b>{{ state.stats.shape?.primitiveInstances?.toLocaleString?.() ?? '—' }} / {{ state.stats.shape?.primitiveInstancesTotal?.toLocaleString?.() ?? '—' }}</b>
-            </template>
-          </div>
-          <div v-else class="d2-note">等待 OSD 打开…</div>
+        <section v-if="state.hoverPoint || state.selectedCloud" class="d2-block">
           <div v-if="state.hoverPoint" class="d2-hover">
             读取点 #{{ state.hoverPoint.index }} · {{ state.hoverPoint.color || '' }} · ({{ state.hoverPoint.x.toFixed(1) }}, {{ state.hoverPoint.y.toFixed(1) }})
           </div>
@@ -687,9 +751,68 @@ onBeforeUnmount(() => {
       </aside>
 
       <section class="d2-stage">
-        <div ref="osdRef" class="d2-osd"></div>
-        <div class="d2-hint">
-          滚轮缩放 · 拖拽平移 · shape/锚点编辑 · 只读云类别筛选/属性查询 · 悬停/点击读点
+        <div
+          ref="osdRef"
+          class="d2-osd"
+          @mouseenter="state.pointerInside = true"
+          @mousemove="state.pointerInside = true"
+          @mouseleave="state.pointerInside = false"
+        ></div>
+        <div class="d2-toolbar" role="toolbar" aria-label="绘图工具">
+          <template v-for="tool in toolDefs" :key="tool.key">
+            <span v-if="tool.sep" class="d2-tool-sep" aria-hidden="true"></span>
+            <button
+              class="d2-tool"
+              :class="{ active: state.mode === tool.key }"
+              :aria-label="tool.label"
+              :aria-pressed="state.mode === tool.key"
+              :data-tip="tool.label"
+              @click="setMode(tool.key)"
+            >
+              <component :is="tool.icon" :size="18" :stroke-width="1.9" />
+            </button>
+          </template>
+          <span class="d2-tool-sep" aria-hidden="true"></span>
+          <div class="d2-tool-colors" :class="{ 'quick-open': quickColorOpen }" role="group" aria-label="画笔颜色">
+            <span class="d2-color-picker-wrap" data-tip="自定义颜色">
+              <n-color-picker
+                class="d2-color-picker"
+                :modes="['hex']"
+                :show-alpha="false"
+                size="small"
+                :value="state.brushColor"
+                v-model:show="customColorOpen"
+                @update:value="setBrushColor"
+              />
+            </span>
+            <div ref="quickColorRef" class="d2-quick-color-wrap">
+              <button
+                class="d2-quick-color"
+                :class="{ open: quickColorOpen }"
+                :aria-expanded="quickColorOpen"
+                aria-haspopup="listbox"
+                aria-label="快捷颜色"
+                data-tip="快捷颜色"
+                @click="quickColorOpen = !quickColorOpen"
+              >
+                <Palette :size="18" :stroke-width="1.9" />
+              </button>
+              <div v-if="quickColorOpen" class="d2-quick-menu" role="listbox" aria-label="快捷颜色">
+                <button
+                  v-for="c in PALETTE"
+                  :key="c"
+                  class="d2-quick-option"
+                  :class="{ active: state.brushColor.toLowerCase() === c }"
+                  :style="{ background: c }"
+                  role="option"
+                  :aria-selected="state.brushColor.toLowerCase() === c"
+                  :aria-label="c"
+                  :title="c"
+                  @click="pickQuickColor(c)"
+                />
+              </div>
+            </div>
+          </div>
         </div>
         <div v-if="state.busy" class="d2-busy">
           <div class="d2-busy-card">
@@ -705,8 +828,15 @@ onBeforeUnmount(() => {
     </main>
 
     <footer class="d2-foot">
-      <span>Doodle 2.0 · Worker 分块构建 · 类别筛选/属性查询 · miter/butt（v1）· 自适应交互 DPR · LOD 聚合</span>
-      <span>观察：1M 加载进度条/主线程不卡 → 类别筛选 → 查询 → 100k 混合 DPR2 自适应</span>
+      <div class="d2-status" role="status" aria-live="off">
+        <template v-for="(item, i) in statusItems" :key="item.key">
+          <span v-if="i" class="d2-status-sep" aria-hidden="true"></span>
+          <span class="d2-status-item">
+            <span class="d2-k">{{ item.key }}</span>
+            <span class="d2-v" :class="{ live: item.live }">{{ item.val }}</span>
+          </span>
+        </template>
+      </div>
     </footer>
   </div>
 </template>
@@ -732,21 +862,17 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #202a38;
   background: #0e131b;
 }
-.d2-brand { display: flex; align-items: center; gap: 10px; }
+.d2-brand { display: flex; align-items: center; gap: 8px; }
 .d2-logo {
-  width: 30px; height: 30px; border-radius: 8px;
-  display: grid; place-items: center;
-  background: linear-gradient(135deg, #45c8ff, #8a9bff 55%, #ff5d6c);
-  color: #071019; font-weight: 800; font-size: 13px;
+  width: 34px; height: 34px; display: block; flex-shrink: 0;
+  filter: drop-shadow(0 2px 8px rgba(72, 141, 255, 0.28));
 }
-.d2-brand b { font-size: 15px; font-weight: 650; letter-spacing: 0.2px; }
-.d2-sub { margin-left: 8px; font-size: 11px; color: #7e8a9b; }
-.d2-top-stats { display: flex; gap: 6px; align-items: center; }
-.d2-chip {
-  padding: 3px 8px; border-radius: 999px; background: #151c27; border: 1px solid #222d3e;
-  font-size: 11px; color: #aab7c8; font-variant-numeric: tabular-nums;
+.d2-brand b { font-size: 18px; font-weight: 650; letter-spacing: 0.2px; }
+.d2-ver {
+  padding: 1px 7px; border-radius: 999px; border: 1px solid #29405a;
+  background: #152232; color: #9fc2dd; font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.2px; font-variant-numeric: tabular-nums;
 }
-.d2-chip.live { color: #8be3b7; border-color: #1f4c3c; background: #10251e; }
 .d2-main { flex: 1; min-height: 0; display: flex; }
 .d2-side {
   width: 292px; flex-shrink: 0; overflow-y: auto;
@@ -756,13 +882,6 @@ onBeforeUnmount(() => {
 .d2-block { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid #192230; }
 .d2-block:last-child { border-bottom: 0; }
 .d2-label { font-size: 11px; color: #8594a8; letter-spacing: 0.4px; margin-bottom: 6px; }
-.d2-modes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
-.d2-mode {
-  padding: 5px 0; font-size: 12px; border-radius: 6px; cursor: pointer;
-  border: 1px solid #222e40; background: #131a25; color: #a7b4c5;
-}
-.d2-mode:hover { border-color: #39536d; color: #e7eef8; }
-.d2-mode.active { background: #1c3a53; border-color: #3d85b7; color: #d9f1ff; }
 .d2-row { display: flex; align-items: center; }
 .d2-gap { gap: 5px; }
 .d2-wrap { flex-wrap: wrap; }
@@ -776,9 +895,6 @@ onBeforeUnmount(() => {
 .d2-btn.primary { background: #1f4f70; border-color: #3b86b8; color: #eaf7ff; }
 .d2-btn.ghost { background: transparent; }
 .d2-btn.danger { border-color: #5b2b33; color: #ffb4bd; background: #25161a; }
-.d2-swatches { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-left: 8px; }
-.d2-swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
-.d2-swatch.active { border-color: #fff; }
 .d2-cloud-opts { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
 .d2-cloud-opts.disabled { opacity: 0.42; pointer-events: none; }
 .d2-seg { display: flex; gap: 0; }
@@ -824,21 +940,93 @@ onBeforeUnmount(() => {
 .d2-query-result b { color: #e5f2fd; }
 .d2-query-row { display: flex; align-items: center; gap: 4px; color: #8ca6bd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d2-query-row i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-.d2-stats { margin-top: 2px; }
-.d2-statgrid { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; column-gap: 8px; font-size: 11px; color: #8797aa; }
-.d2-statgrid b { color: #d8e3f0; font-weight: 550; text-align: right; font-variant-numeric: tabular-nums; }
 .d2-hover {
   margin-top: 7px; padding: 5px 7px; border-radius: 6px; font-size: 11px; line-height: 1.45;
   background: #11231c; border: 1px solid #1e4a3a; color: #a9ebd0;
 }
 .d2-stage { flex: 1; min-width: 0; position: relative; background: #0a0e14; }
 .d2-osd { width: 100%; height: 100%; background: #0a0e14; }
-.d2-hint {
+.d2-toolbar {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
-  padding: 5px 12px; border-radius: 999px; pointer-events: none;
-  background: rgba(8, 13, 20, 0.82); border: 1px solid #223044; color: #9eafc4; font-size: 11px;
-  white-space: nowrap; z-index: 20;
+  display: flex; align-items: center; gap: 3px; padding: 5px;
+  max-width: calc(100% - 24px);
+  border-radius: 14px;
+  background: rgba(11, 17, 26, 0.9);
+  border: 1px solid rgba(76, 101, 133, 0.55);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(14px);
+  z-index: 20;
 }
+.d2-tool {
+  position: relative; width: 36px; height: 36px; padding: 0; border-radius: 10px;
+  display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+  appearance: none; border: 1px solid transparent; background: transparent; color: #a7b6c9;
+  transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.d2-tool:hover { background: #1a2533; color: #eaf3ff; }
+.d2-tool.active {
+  background: linear-gradient(135deg, #58e6ff, #8a9bff 58%, #ff8aa8);
+  color: #071019; border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 16px rgba(88, 200, 255, 0.3);
+}
+.d2-tool:focus-visible { outline: 2px solid #6fd5ff; outline-offset: 2px; }
+.d2-tool::after,
+.d2-quick-color::after,
+.d2-color-picker-wrap::after {
+  content: attr(data-tip);
+  position: absolute; left: 50%; bottom: calc(100% + 11px); transform: translate(-50%, 4px);
+  padding: 4px 8px; border-radius: 6px;
+  background: #0b121c; border: 1px solid #2a3b50; color: #cfe0f3;
+  font-size: 11px; line-height: 1.2; white-space: nowrap;
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.d2-tool:hover::after,
+.d2-tool:focus-visible::after,
+.d2-quick-color:not(.open):hover::after,
+.d2-quick-color:not(.open):focus-visible::after,
+.d2-color-picker-wrap:hover::after { opacity: 1; transform: translate(-50%, 0); }
+.d2-tool-sep {
+  width: 1px; height: 22px; flex-shrink: 0; margin: 0 3px;
+  background: #283548;
+}
+.d2-tool-colors { display: flex; align-items: center; gap: 5px; padding: 0 0 0 3px; }
+.d2-quick-color-wrap { position: relative; display: flex; }
+.d2-quick-color {
+  display: inline-grid; place-items: center;
+  width: 36px; height: 36px; padding: 0; border-radius: 10px; cursor: pointer;
+  appearance: none; border: none; background: transparent; color: #a7b6c9;
+  transition: background 0.15s, color 0.15s;
+}
+.d2-quick-color:hover, .d2-quick-color.open { background: #1a2533; color: #eaf3ff; }
+.d2-quick-color:focus-visible { outline: 2px solid #6fd5ff; outline-offset: 2px; }
+.d2-quick-menu {
+  position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%);
+  display: grid; grid-template-columns: repeat(4, 20px); gap: 7px; padding: 10px;
+  border-radius: 12px; background: rgba(11, 17, 26, 0.97);
+  border: 1px solid #2a3b50; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  z-index: 30;
+}
+.d2-quick-option {
+  width: 20px; height: 20px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 2px solid transparent; appearance: none;
+  transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.d2-quick-option:hover { transform: scale(1.15); }
+.d2-quick-option.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.16); }
+.d2-color-picker-wrap { position: relative; display: inline-flex; }
+.d2-tool-colors.quick-open .d2-color-picker-wrap::after { opacity: 0; }
+.d2-color-picker { width: 18px; height: 18px; flex-shrink: 0; }
+.d2-color-picker :deep(.n-color-picker-trigger) {
+  border-radius: 50%; border: none; background: transparent;
+  transition: transform 0.12s, filter 0.12s;
+}
+.d2-color-picker:hover :deep(.n-color-picker-trigger) { transform: scale(1.1); filter: brightness(1.1); }
+.d2-color-picker :deep(.n-color-picker-trigger__value) { display: none; }
+.d2-color-picker :deep(.n-color-picker-trigger__fill) { left: 0; right: 0; top: 0; bottom: 0; border-radius: 50%; overflow: hidden; }
+.d2-color-picker :deep(.n-color-picker-checkboard) { display: none; }
+.d2-color-picker :deep(.n-color-picker-trigger__fill > div:not(.n-color-picker-trigger__value)) { border-radius: 50%; }
 .d2-busy {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
   background: rgba(6, 10, 15, 0.55); z-index: 30; font-size: 13px; color: #d8e9ff;
@@ -855,7 +1043,17 @@ onBeforeUnmount(() => {
 .d2-spinner { width: 14px; height: 14px; border: 2px solid #3d607d; border-top-color: #8fd2ff; border-radius: 50%; animation: d2spin 0.8s linear infinite; }
 @keyframes d2spin { to { transform: rotate(360deg); } }
 .d2-foot {
-  height: 25px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center;
-  padding: 0 12px; border-top: 1px solid #1b2431; background: #0e131b; color: #677689; font-size: 10.5px;
+  min-height: 30px; flex-shrink: 0; display: flex; align-items: center;
+  padding: 4px 12px; border-top: 1px solid #1b2431; background: #0e131b;
+  color: #677689; font-size: 10.5px;
+}
+.d2-status { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; width: 100%; }
+.d2-status-item { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; line-height: 1.4; }
+.d2-k { color: #748599; }
+.d2-v { color: #dfe9f5; font-weight: 550; font-variant-numeric: tabular-nums; }
+.d2-v.live { color: #8be3b7; }
+.d2-status-sep {
+  width: 1px; height: 12px; flex-shrink: 0; margin: 0 8px;
+  background: #2a394c; align-self: center;
 }
 </style>

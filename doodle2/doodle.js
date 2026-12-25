@@ -115,6 +115,7 @@ export class Doodle {
 
   // ----- internals ------------------------------------------------------
   _shapeById = new Map()
+  _tagShapes = []
   _nextShapeId = 1
   _hiddenId = null
   _cloudHoverKey = -2
@@ -461,6 +462,8 @@ export class Doodle {
           defaultColor: this.defaultColor,
           brushColor: this.brushColor,
           cloudHover: this.hoverCloudPoint,
+          tagShapes: this._tagShapes,
+          hiddenShapeId: this._hiddenId,
           cssW: this.cssW,
           cssH: this.cssH,
         })
@@ -549,6 +552,7 @@ export class Doodle {
       this.shapes.push(shape)
       this._shapeById.set(shape.id, shape)
       this.bounds.insert(getBounds(shape, this))
+      if (shape.tag != null && String(shape.tag).trim() !== "") this._tagShapes.push(shape)
     }
     this.shapeRenderer.addShapes(prepared)
     for (const shape of prepared) this._applyHiddenTo(shape.id)
@@ -578,6 +582,7 @@ export class Doodle {
     }
     if (!removed.length) return
     this.shapes = this.shapes.filter((s) => !ids.has(s.id))
+    this._tagShapes = this._tagShapes.filter((s) => !ids.has(s.id))
     this.shapeRenderer.removeShapes(removed.map((s) => s.id))
     if (this.tempShape && ids.has(this.tempShape.id)) this.tempShape = null
     if (this.hoverShape && ids.has(this.hoverShape.id)) this.hoverShape = null
@@ -612,6 +617,8 @@ export class Doodle {
       const old = this.shapes[idx]
       this.shapes[idx] = shape
       this._shapeById.set(shape.id, shape)
+      this._tagShapes = this._tagShapes.filter((s) => s.id !== shape.id)
+      if (shape.tag != null && String(shape.tag).trim() !== "") this._tagShapes.push(shape)
       this.bounds.remove(getBounds(old, this), (a, b) => a.id === b.id)
       this.bounds.insert(getBounds(shape, this))
       this.shapeRenderer.updateShape(shape)
@@ -661,6 +668,7 @@ export class Doodle {
     this.hoverAnchor = null
     this.anchors = []
     this.shapes = []
+    this._tagShapes = []
     this._shapeById.clear()
     this.bounds.clear()
     this._hiddenId = null
@@ -681,6 +689,7 @@ export class Doodle {
     this.hoverAnchor = null
     this.anchors = []
     this.shapes = []
+    this._tagShapes = []
     this._shapeById.clear()
     this.bounds.clear()
     this._hiddenId = null

@@ -112,15 +112,17 @@ const doodle = createDoodle({
 })
 
 doodle.addShapes([
-  { id: 1, type: "rect", pos: [100, 120, 400, 240], color: "#ffe66d" },
-  { id: 2, type: "point", pos: [640, 400], color: "#ff5d6c" },
+  { id: 1, type: "rect", pos: [100, 120, 400, 240], color: "#ffe66d", tag: "矩形标注 01" },
+  { id: 2, type: "point", pos: [640, 400], color: "#ff5d6c", tag: "点标注 02" },
   { id: 3, type: "polygon", pos: [800, 300, 980, 360, 920, 600, 760, 520], color: "#9be564" },
 ])
 doodle.setMode(doodle.tools.rect)
 ```
 
 - `id`：**可为 number 或 string**。不传时自动分配递增 number（不再依赖 `uuid`、不存在 36 字符 string id）；传 string 完全兼容 v1。新绘制的 shape 自动得到 numeric id（truthy）。
-- shape 数据：`{ id, type, pos, color, readonly? }`，`pos` 与 v1 完全一致：rect `[x,y,w,h]`、polygon/closed_path/path 扁平 `[x,y,...]`、circle `[cx,cy,r]`、ellipse `[cx,cy,rx,ry]`、line/arrow_line `[x1,y1,x2,y2]`、point `[cx,cy]`。
+- shape 数据：`{ id, type, pos, color, readonly?, tag? }`，`pos` 与 v1 完全一致：rect `[x,y,w,h]`、polygon/closed_path/path 扁平 `[x,y,...]`、circle `[cx,cy,r]`、ellipse `[cx,cy,rx,ry]`、line/arrow_line `[x1,y1,x2,y2]`、point `[cx,cy]`。
+- `tag`（**新增**）：可选字符串。传入后会在 shape 上方渲染圆角标签（彩色圆点 + 描边 + 引导线/锚点）；直线/箭头挂在中点，WebGL 常驻层与 temp/选中 overlay 保持一致；`updateShape` 可修改或删除 tag，`removeShape`/`clear` 会同步清理。
+- `rect` 的四个角有轻微圆角（屏幕恒定约 2.5 CSS px，放大不放大）；`polygon` / `path` / `closed_path` 的折点使用同半径的小圆角 fillet（按当前缩放重建），不出现尖锐 miter 尖角。
 - **允许少量 `point` shape 像其它图形一样编辑**（选中、锚点/整形状拖动、绘制、删除）；百万级点请用下面的 `setPointCloud`，它不进 `shapes`、不进 RBush、不可编辑。
 
 主要方法与 v1 兼容：

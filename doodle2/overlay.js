@@ -19,6 +19,7 @@
 //                    strokeWidth, pointRadius, anchorRadius, cloudHover, cssW, cssH })
 //   overlay.destroy()
 import { colorToRgba } from "./color.js"
+import { roundPathCorners } from "./shape-utils.js"
 
 const DEFAULTS = {
   strokeWidth: 2,
@@ -40,6 +41,72 @@ function cssColor(color, alpha, fallback) {
   const [r, g, b, a] = colorToRgba(color, fallback)
   const aa = alpha == null ? a / 255 : alpha * (a / 255)
   return `rgba(${r},${g},${b},${aa})`
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2))
+  ctx.beginPath()
+  ctx.moveTo(x + rr, y)
+  ctx.arcTo(x + w, y, x + w, y + h, rr)
+  ctx.arcTo(x + w, y + h, x, y + h, rr)
+  ctx.arcTo(x, y + h, x, y, rr)
+  ctx.arcTo(x, y, x + w, y, rr)
+  ctx.closePath()
+}
+
+/** World-space anchor point used to hang a shape's tag (near its top/top-left). */
+function tagAnchorOf(shape) {
+  const pos = shape && shape.pos
+  if (!pos || typeof pos.length !== "number") return null
+  const t = shape.type
+  if (t === "rect") {
+    if (pos.length < 4) return null
+    let x = +pos[0]
+    let y = +pos[1]
+    let w = +pos[2]
+    let h = +pos[3]
+    if (w < 0) {
+      x += w
+      w = -w
+    }
+    if (h < 0) {
+      y += h
+      h = -h
+    }
+    return { x, y }
+  }
+  if (t === "circle") {
+    if (pos.length < 3) return null
+    return { x: +pos[0], y: +pos[1] - Math.abs(+pos[2]) }
+  }
+  if (t === "ellipse") {
+    if (pos.length < 4) return null
+    return { x: +pos[0], y: +pos[1] - Math.abs(+pos[3]) }
+  }
+  if (t === "point") {
+    if (pos.length < 2) return null
+    return { x: +pos[0], y: +pos[1] }
+  }
+  if (t === "line" || t === "arrow_line") {
+    if (pos.length < 4) return null
+    return { x: (+pos[0] + +pos[2]) / 2, y: (+pos[1] + +pos[3]) / 2 }
+  }
+  // polygon / closed_path / path: topmost vertex (ties -> leftmost)
+  let best = null
+  for (let i = 0; i + 1 < pos.length; i += 2) {
+    const x = +pos[i]
+    const y = +pos[i + 1]
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+    if (!best || y < best.y || (y === best.y && x < best.x)) best = { x, y }
+  }
+  return best
+}
+
+function tagInkColor(color) {
+  const [r, g, b] = colorToRgba(color, [255, 92, 108, 255])
+  const mix = 0.62
+  const k = 1 - mix
+  return `rgb(${Math.round(r * k + 12 * mix)},${Math.round(g * k + 20 * mix)},${Math.round(b * k + 32 * mix)})`
 }
 
 function cameraScale(camera) {
@@ -187,6 +254,8 @@ export class EditOverlay {
       miterLimit,
       cssW,
       cssH,
+      tagShapes = null,
+      hiddenShapeId = null,
     } = args || {}
 
     // Standalone convenience: if the caller passes cssW/cssH without resize().
@@ -207,20 +276,21 @@ export class EditOverlay {
       (cloudHover && Number.isFinite(cloudHover.x) && Number.isFinite(cloudHover.y)) ||
       (Array.isArray(cloudPoints) &&
         cloudPoints.some((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y)))
-    const hasOverlay = !!(tempShape || hoverShape || (Array.isArray(anchors) && anchors.length) || hasCloud)
+    const hasTags = !!(tempShape && tempShape.tag) || (Array.isArray(tagShapes) && tagShapes.some((s) => s && s.tag))
+    const hasOverlay = !!(tempShape || hoverShape || (Array.isArray(anchors) && anchors.length) || hasCloud || hasTags)
     if (!hasOverlay) {
       if (this._hadOverlay) {
         this._clear()
         this._hadOverlay = false
       }
-      this.lastRender = { temp: 0, hover: 0, anchors: 0, cloud: 0 }
+      this.lastRender = { temp: 0, hover: 0, anchors: 0, cloud: 0, tags: 0 }
       return this.lastRender
     }
     this._hadOverlay = true
     this._clear()
     const scale = cameraScale(camera)
     if (!camera || !(scale > 0)) {
-      this.lastRender = { temp: 0, hover: 0, anchors: 0, cloud: 0 }
+      this.lastRender = { temp: 0, hover: 0, anchors: 0, cloud: 0, tags: 0 }
       return this.lastRender
     }
 
@@ -267,10 +337,11 @@ export class EditOverlay {
         sw,
         pr,
         ar,
-        worldLine,
-        dflt,
-        brush,
-      })
+      worldLine,
+      dflt,
+      brush,
+      join,
+    })
     }
 
     if (same) {
@@ -287,29 +358,6 @@ export class EditOverlay {
       }
     }
 
-    // ---- anchors (v1 drawAnchors: white fill, color stroke, strokeWidth+2) ----
-    let anchorCount = 0
-    const anchorList = Array.isArray(anchors) ? anchors : []
-    if (anchorList.length) {
-      const anchorColor =
-        temp && temp.id
-          ? temp.color || dflt
-          : temp
-            ? temp.color || brush
-            : dflt
-      for (const anchor of anchorList) {
-        if (!anchor) continue
-        ctx.beginPath()
-        // circle path helper for anchors (anchor.x / anchor.y in world px)
-        ctx.arc(anchor.x, anchor.y, Math.max(0, ar * worldLine), 0, TAU)
-        ctx.lineWidth = (sw + 2) * worldLine
-        ctx.strokeStyle = cssColor(anchorColor, 1)
-        ctx.stroke()
-        ctx.fillStyle = "rgba(255,255,255,1)"
-        ctx.fill()
-        anchorCount += 1
-      }
-    }
     ctx.restore()
 
     // ---- read-only cloud hover ring (screen space, crisp at any DPR) ----
@@ -347,7 +395,131 @@ export class EditOverlay {
       ctx.restore()
     }
 
-    this.lastRender = { temp: drewTemp, hover: drewHover, anchors: anchorCount, cloud: cloudCount }
+    // ---- shape tags (screen-space pill + colored pin + leader line) ----
+    let tagCount = 0
+    if (hasTags) {
+      const tagList = Array.isArray(tagShapes) ? tagShapes : []
+      const candidates = tagList.filter((s) => s && !(hiddenShapeId != null && s.id === hiddenShapeId))
+      if (tempShape && tempShape.tag) candidates.push(tempShape)
+      const seen = new Set()
+      const viewW = this.cssW || cssW || 0
+      const viewH = this.cssH || cssH || 0
+      ctx.save()
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.textAlign = "left"
+      ctx.textBaseline = "middle"
+      ctx.font = '600 11.5px Inter, "Segoe UI", "Microsoft YaHei", sans-serif'
+      for (const shape of candidates) {
+        if (!shape) continue
+        const text = shape.tag == null ? "" : String(shape.tag).trim()
+        if (!text || seen.has(shape.id)) continue
+        seen.add(shape.id)
+        const anchor = tagAnchorOf(shape)
+        if (!anchor) continue
+        const sx = camera.m00 * anchor.x + camera.m01 * anchor.y + camera.tx
+        let sy = camera.m10 * anchor.x + camera.m11 * anchor.y + camera.ty
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue
+        const isPoint = shape.type === "point"
+        if (isPoint) sy -= pr
+        if (viewW > 0 && (sx < -180 || sx > viewW + 180 || sy < -90 || sy > viewH + 90)) continue
+
+        const color = shape.color || dflt
+        const dotColor = cssColor(color, 1, [255, 0, 0, 255])
+        const textW = ctx.measureText(text).width
+        const padL = 8
+        const padR = 9
+        const dotR = 3
+        const gap = 5
+        const pillH = 22
+        const pillW = padL + dotR * 2 + gap + textW + padR
+        let pillX = sx - pillW / 2
+        if (viewW > 0) pillX = Math.max(4, Math.min(pillX, Math.max(4, viewW - 4 - pillW)))
+        const pillY = sy - 10 - pillH
+        const stemX = viewW > 0 ? Math.max(pillX + 11, Math.min(sx, pillX + pillW - 11)) : sx
+
+        // leader line + anchor pin
+        ctx.beginPath()
+        ctx.moveTo(stemX, pillY + pillH - 1)
+        ctx.lineTo(stemX, sy - 2)
+        ctx.lineTo(sx, sy)
+        ctx.lineWidth = 1.4
+        ctx.lineJoin = "round"
+        ctx.strokeStyle = cssColor(color, 0.82, [255, 0, 0, 255])
+        ctx.stroke()
+        // A point shape is its own marker; no extra pin dot for its tag.
+        if (!isPoint) {
+          ctx.beginPath()
+          ctx.arc(sx, sy, 3.3, 0, TAU)
+          ctx.fillStyle = "rgba(255,255,255,0.96)"
+          ctx.fill()
+          ctx.beginPath()
+          ctx.arc(sx, sy, 2.3, 0, TAU)
+          ctx.fillStyle = dotColor
+          ctx.fill()
+        }
+
+        // pill
+        ctx.save()
+        ctx.shadowColor = "rgba(0,0,0,0.32)"
+        ctx.shadowBlur = 9
+        ctx.shadowOffsetY = 2
+        roundRectPath(ctx, pillX, pillY, pillW, pillH, 7)
+        ctx.fillStyle = "rgba(249,252,255,0.97)"
+        ctx.fill()
+        ctx.restore()
+        roundRectPath(ctx, pillX, pillY, pillW, pillH, 7)
+        ctx.lineWidth = 1.25
+        ctx.strokeStyle = cssColor(color, 0.9, [255, 0, 0, 255])
+        ctx.stroke()
+
+        // bullet dot + label
+        ctx.beginPath()
+        ctx.arc(pillX + padL + dotR, pillY + pillH / 2, dotR, 0, TAU)
+        ctx.fillStyle = dotColor
+        ctx.fill()
+        ctx.fillStyle = tagInkColor(color)
+        ctx.fillText(text, pillX + padL + dotR * 2 + gap, pillY + pillH / 2 + 0.6)
+        tagCount += 1
+      }
+      ctx.restore()
+    }
+
+    // ---- anchors: screen-space square handles (white fill + dark border);
+    // drawn last so they stay visible above tags / pins ----
+    let anchorCount = 0
+    const anchorList = Array.isArray(anchors) ? anchors : []
+    if (anchorList.length) {
+      const side = 10
+      const half = side / 2
+      const handleRadius = 2
+      ctx.save()
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0) // CSS px: handles stay upright & constant
+      for (const anchor of anchorList) {
+        if (!anchor) continue
+        const cx = camera.m00 * anchor.x + camera.m01 * anchor.y + camera.tx
+        const cy = camera.m10 * anchor.x + camera.m11 * anchor.y + camera.ty
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue
+        const x = cx - half
+        const y = cy - half
+        // soft shadow for readability over the map
+        ctx.save()
+        ctx.shadowColor = "rgba(0, 0, 0, 0.4)"
+        ctx.shadowBlur = 4
+        ctx.shadowOffsetY = 1
+        roundRectPath(ctx, x, y, side, side, handleRadius)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.98)"
+        ctx.fill()
+        ctx.restore()
+        roundRectPath(ctx, x, y, side, side, handleRadius)
+        ctx.lineWidth = 1.75
+        ctx.strokeStyle = "rgba(8, 12, 18, 0.95)"
+        ctx.stroke()
+        anchorCount += 1
+      }
+      ctx.restore()
+    }
+
+    this.lastRender = { temp: drewTemp, hover: drewHover, anchors: anchorCount, cloud: cloudCount, tags: tagCount }
     return this.lastRender
   }
 
@@ -388,9 +560,13 @@ export class EditOverlay {
  *          ar:number, worldLine:number, dflt:string, brush:string}} o
  */
 function paintShape(ctx, shape, o) {
-  const { branch, isHover, same, sw, pr, ar, worldLine, dflt, brush } = o
+  const { branch, isHover, same, sw, pr, ar, worldLine, dflt, brush, join } = o
   const color = shape.id ? shape.color || dflt : shape.color || brush
   const strokeCss = cssColor(color, 1, [255, 0, 0, 255])
+
+  // Polygon + curved paths get a slightly rounded join (same as the committed layer).
+  if (shape.type === "polygon" || shape.type === "path" || shape.type === "closed_path") ctx.lineJoin = "round"
+  else if (join) ctx.lineJoin = join
 
   if (shape.type === "point") {
     // v1: temp point -> white fill + color stroke (pointRadius+1 if hovered);
@@ -461,9 +637,25 @@ function tracePolyline(ctx, pos, close) {
 function traceShape(ctx, shape, scale) {
   const pos = shape.pos || []
   switch (shape.type) {
-    case "rect":
-      ctx.rect(pos[0], pos[1], pos[2], pos[3])
+    case "rect": {
+      let x = +pos[0]
+      let y = +pos[1]
+      let w = +pos[2]
+      let h = +pos[3]
+      if (w < 0) {
+        x += w
+        w = -w
+      }
+      if (h < 0) {
+        y += h
+        h = -h
+      }
+      // Screen-constant slight corner rounding (matches the WebGL rect SDF).
+      const rr = Math.min(2.5 / Math.max(scale, 1e-6), Math.min(w, h) / 2)
+      if (rr > 0 && typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, rr)
+      else ctx.rect(x, y, w, h)
       break
+    }
     case "circle": {
       const r = Math.abs(pos[2])
       ctx.moveTo(pos[0] + r, pos[1])
@@ -478,14 +670,14 @@ function traceShape(ctx, shape, scale) {
     }
     case "polygon":
       // v1: graphics.poly(pos, !!shape.id) — only committed polygons are closed
-      tracePolyline(ctx, pos, !!shape.id)
+      traceRoundedPolyline(ctx, pos, !!shape.id, scale)
       break
     case "closed_path":
       // v1: graphics.poly(pos, !!shape.id)
-      tracePolyline(ctx, pos, !!shape.id)
+      traceRoundedPolyline(ctx, pos, !!shape.id, scale)
       break
     case "path":
-      tracePolyline(ctx, pos, false)
+      traceRoundedPolyline(ctx, pos, false, scale)
       break
     case "line":
       tracePolyline(ctx, pos, false)
@@ -498,6 +690,16 @@ function traceShape(ctx, shape, scale) {
     }
     default:
       break
+  }
+}
+
+function traceRoundedPolyline(ctx, pos, closed, scale) {
+  const n = Math.floor((pos ? pos.length : 0) / 2)
+  if (n >= 3) {
+    const r = roundPathCorners(pos, n, closed, 2.5 / Math.max(scale, 1e-6))
+    tracePolyline(ctx, r.pts, closed)
+  } else {
+    tracePolyline(ctx, pos, closed)
   }
 }
 

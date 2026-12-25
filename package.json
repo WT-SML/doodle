@@ -17,6 +17,7 @@
     "login": "cd doodle-dist && npm login"
   },
   "dependencies": {
+    "@lucide/vue": "^1.96.0",
     "@unocss/reset": "^65.4.3",
     "@vueuse/core": "^12.4.0",
     "geometric": "^2.5.5",

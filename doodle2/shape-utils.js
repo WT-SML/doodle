@@ -351,6 +351,92 @@ export function writePathShape(pts, n, closed, rgba, style, hidden, out, offset)
   return o - offset
 }
 
+/**
+ * Replace sharp vertices of a polyline with small circular fillets (world
+ * units).  Returns a new point array; straight / hairpin vertices are kept.
+ * `closed` rounds every vertex including the wrap-around vertex.
+ */
+export function roundPathCorners(pts, n, closed, radius) {
+  if (!(radius > 1e-6) || n < 3) return { pts, n }
+  const out = []
+  const corners = new Array(n)
+  const at = (i) => (((i % n) + n) % n) * 2
+  for (let i = 0; i < n; i++) {
+    if (!closed && (i === 0 || i === n - 1)) continue
+    const bi = at(i)
+    const ai = at(i - 1)
+    const ci = at(i + 1)
+    const bx = +pts[bi]
+    const by = +pts[bi + 1]
+    const ax = +pts[ai]
+    const ay = +pts[ai + 1]
+    const cx = +pts[ci]
+    const cy = +pts[ci + 1]
+    let ux = ax - bx
+    let uy = ay - by
+    let vx = cx - bx
+    let vy = cy - by
+    const lu = Math.hypot(ux, uy)
+    const lv = Math.hypot(vx, vy)
+    if (lu < 1e-6 || lv < 1e-6) continue
+    ux /= lu
+    uy /= lu
+    vx /= lv
+    vy /= lv
+    const dot = Math.max(-1, Math.min(1, ux * vx + uy * vy))
+    const phi = Math.acos(dot) // interior angle between the two legs
+    if (phi < 0.1 || phi > Math.PI - 0.05) continue
+    const half = (Math.PI - phi) / 2
+    const tanHalf = Math.tan(half)
+    let d = radius * tanHalf // tangent distance from the vertex
+    const maxD = Math.min(lu, lv) * 0.45
+    if (d > maxD) d = maxD
+    if (d < 1e-6) continue
+    const rr = d / tanHalf
+    let bxn = ux + vx
+    let byn = uy + vy
+    const bl = Math.hypot(bxn, byn)
+    if (bl < 1e-6) continue
+    bxn /= bl
+    byn /= bl
+    const dist = rr / Math.max(Math.sin(phi / 2), 1e-6)
+    const ox = bx + bxn * dist
+    const oy = by + byn * dist
+    const t1x = bx + ux * d
+    const t1y = by + uy * d
+    const t2x = bx + vx * d
+    const t2y = by + vy * d
+    const a1 = Math.atan2(t1y - oy, t1x - ox)
+    const a2 = Math.atan2(t2y - oy, t2x - ox)
+    let delta = a2 - a1
+    while (delta > Math.PI) delta -= Math.PI * 2
+    while (delta < -Math.PI) delta += Math.PI * 2
+    const seg = Math.max(2, Math.min(12, Math.ceil(Math.abs(delta) / (Math.PI / 12))))
+    const cp = []
+    for (let k = 0; k <= seg; k++) {
+      const a = a1 + (delta * k) / seg
+      cp.push(ox + Math.cos(a) * rr, oy + Math.sin(a) * rr)
+    }
+    corners[i] = cp
+  }
+  const emit = (i) => {
+    const c = corners[i]
+    if (!c) {
+      out.push(+pts[at(i)], +pts[at(i) + 1])
+      return
+    }
+    for (let k = 0; k < c.length; k++) out.push(c[k])
+  }
+  if (closed) {
+    for (let i = 0; i < n; i++) emit(i)
+  } else {
+    out.push(+pts[0], +pts[1])
+    for (let i = 1; i < n - 1; i++) emit(i)
+    out.push(+pts[(n - 1) * 2], +pts[(n - 1) * 2 + 1])
+  }
+  return { pts: new Float32Array(out), n: out.length / 2 }
+}
+
 // ---------------------------------------------------------------------------
 // Camera helpers (world image px -> CSS px; general 2x2 affine + translation)
 // ---------------------------------------------------------------------------

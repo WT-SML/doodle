@@ -118,6 +118,7 @@ import {
   isPathType,
   shapeToPrimitive,
   extractPath,
+  roundPathCorners,
   pathInstanceCount,
   writePathShape,
   readCamera,
@@ -302,6 +303,8 @@ uniform float uHalfStroke;
 uniform float uMiterLimit;
 uniform float uJoinMode; // 0 miter, 1 bevel, 2 round
 uniform float uCapRound; // 0 butt, 1 round
+uniform vec2 uM0;        // row 0 of camera (world -> CSS)
+uniform vec2 uM1;        // row 1 of camera
 uniform vec2 uInv0;      // inverse 2x2 row 0: world.x = dot(uInv0, screenDelta)
 uniform vec2 uInv1;      // inverse 2x2 row 1
 uniform vec2 uRectIG;    // (1/|grad_screen world.x|, 1/|grad_screen world.y|) for rects
@@ -407,10 +410,24 @@ void main() {
   vec2 rel = vCss - vA.xy;
 
   if (k == 0) {
-    // rect: inverse affine -> world offset; per-axis screen gradient gives the
-    // exact CSS distance to the (affine-mapped) edges; max() = miter corners.
+    // rect: inverse affine -> world offset; slight rounded corners with a
+    // screen-constant radius (2.5 CSS px, does not grow when zooming in).
+    // The world distance is scaled by the screen-space length of the SDF
+    // gradient, so straight edges stay exact under rotation / mirror / shear.
     vec2 q = vec2(uInv0.x * rel.x + uInv0.y * rel.y, uInv1.x * rel.x + uInv1.y * rel.y);
-    float d = max((abs(q.x) - vA.z) * uRectIG.x, (abs(q.y) - vA.w) * uRectIG.y);
+    float sx = length(vec2(uM0.x, uM1.x));
+    float sy = length(vec2(uM0.y, uM1.y));
+    float rr = min(2.5 / max(0.5 * (sx + sy), 1e-6), min(vA.z, vA.w));
+    vec2 dq = abs(q) - (vA.zw - rr);
+    vec2 dqc = max(dq, 0.0);
+    float dW = length(dqc) + min(max(dq.x, dq.y), 0.0) - rr;
+    vec2 gdir;
+    if (dqc.x > 0.0 || dqc.y > 0.0) {
+      gdir = normalize(vec2((q.x >= 0.0 ? 1.0 : -1.0) * dqc.x, (q.y >= 0.0 ? 1.0 : -1.0) * dqc.y));
+    } else {
+      gdir = dq.x >= dq.y ? vec2(q.x >= 0.0 ? 1.0 : -1.0, 0.0) : vec2(0.0, q.y >= 0.0 ? 1.0 : -1.0);
+    }
+    float d = dW * length(vec2(dot(uM0, gdir), dot(uM1, gdir)));
     if (hs > 0.0) cov = clamp(0.5 - (abs(d) - hs) / aa, 0.0, 1.0);
   } else if (k == 1) {
     // ellipse/circle: inverse affine -> world normalised gradient distance
@@ -1348,13 +1365,39 @@ export class ShapeRenderer {
   // Path layer rebuild (single instanced draw, GPU culling + hidden flags)
   // -------------------------------------------------------------------------
 
+  /** Polygon and curved paths always use small round joins so bends are not sharp. */
+  _pathStyleFor(rec) {
+    if (rec && (rec.type === "polygon" || rec.type === "path" || rec.type === "closed_path") && this._style.join !== "round") {
+      return { ...this._style, join: "round" }
+    }
+    return this._style
+  }
+
   _rebuildPaths() {
     const t0 = performance.now()
     this._pathRebuilds++
     const out = { pos: this._pathPos, next: this._pathNext, info: this._pathInfo, color: this._pathColor }
+    // Screen-constant corner fillet for polygon / path / closed_path.  The
+    // radius is 2.5 CSS px; rebuilds when the camera scale changed enough.
+    const cam = this._cam
+    const camScale = cam ? Math.max(1e-6, 0.5 * ((cam.sx || 0) + (cam.sy || 0))) : 1
+    this._pathRoundScale = camScale
+    const cornerRadius = 2.5 / camScale
     // upper bound for allocation
     let upper = 0
-    for (const rec of this._pathRecords) upper += pathInstanceCount(rec.n, rec.closed, this._style)
+    for (const rec of this._pathRecords) {
+      let n = rec.n
+      if (n >= 3 && (rec.type === "polygon" || rec.type === "path" || rec.type === "closed_path")) {
+        const r = roundPathCorners(rec.pts, n, rec.closed, cornerRadius)
+        rec.rpts = r.pts
+        rec.rn = r.n
+        n = r.n
+      } else {
+        rec.rpts = rec.pts
+        rec.rn = n
+      }
+      upper += pathInstanceCount(n, rec.closed, this._pathStyleFor(rec))
+    }
     if (upper > this._pathCap) {
       let cap = this._pathCap || 256
       while (cap < upper) cap *= 2
@@ -1374,10 +1417,12 @@ export class ShapeRenderer {
     let hiddenPathInst = 0
     for (const rec of this._pathRecords) {
       rec.instStart = cursor
-      const count = rec.n >= 2 ? writePathShape(rec.pts, rec.n, rec.closed, rec.color, this._style, rec.hidden, out, cursor) : 0
+      const pts = rec.rpts || rec.pts
+      const n = rec.rn || rec.n
+      const count = n >= 2 ? writePathShape(pts, n, rec.closed, rec.color, this._pathStyleFor(rec), rec.hidden, out, cursor) : 0
       rec.instCount = count
       cursor += count
-      const edgeInst = Math.min(rec.edgeCount, count)
+      const edgeInst = Math.min(rec.closed ? n : Math.max(0, n - 1), count)
       rec.edgeInst = edgeInst
       rec.joinInst = count - edgeInst
       edgeTotal += rec.edgeInst
@@ -1842,6 +1887,12 @@ export class ShapeRenderer {
     if (cam.singular) {
       st.lastRenderMs = round3(performance.now() - t0)
       return this.getStats()
+    }
+    // Corner fillets are screen-constant; re-tessellate when zoom changed enough.
+    if (this._pathRecords.length) {
+      const cs = 0.5 * ((cam.sx || 0) + (cam.sy || 0))
+      const prev = this._pathRoundScale || 0
+      if (!(prev > 0) || Math.abs(cs - prev) > prev * 0.15) this._rebuildPaths()
     }
     const hs = this._halfStroke
     const joinMode = JOIN_MODE[this._join] ?? 0

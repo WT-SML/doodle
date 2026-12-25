@@ -150,25 +150,47 @@ export function randomMixed(count, width, height, seed = 3001) {
   return out
 }
 
-/** A compact showcase containing every v2 editable shape type (all numeric ids). */
+/** A neat showcase containing every v2 editable shape type, all with tags (numeric ids). */
 export function showcaseShapes(width = 4096, height = 4096) {
   const sx = width / 4096
   const sy = height / 4096
   const p = (x, y) => [x * sx, y * sy]
   const R = (x, y, w, h) => [...p(x, y), w * sx, h * sy]
+
+  // Hand-drawn path: a smooth 3-wave sine scribble with many sample points.
+  const pathPos = []
+  for (let i = 0; i < 20; i++) {
+    const t = i / 19
+    pathPos.push(...p(1690 + t * 820, 2210 - Math.sin(t * Math.PI * 3) * 105 - t * 20))
+  }
+
+  // Closed path: a soft 18-point blob (round-ish, slightly wobbly).
+  const closedPos = []
+  for (let i = 0; i < 18; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 18
+    const wob = 1 + 0.08 * Math.sin(3 * a)
+    closedPos.push(...p(3380 + Math.cos(a) * 230 * wob, 2190 + Math.sin(a) * 185 * wob))
+  }
+
   const out = [
-    { id: id(), type: "rect", pos: R(1160, 1170, 760, 440), color: "#ffe66d" },
-    { id: id(), type: "polygon", pos: [...p(1870, 1620), ...p(2240, 1510), ...p(2370, 1880), ...p(2050, 2110), ...p(1710, 1930)], color: "#9be564" },
-    { id: id(), type: "circle", pos: [...p(2700, 1700), 210 * sx], color: "#45c8ff" },
-    { id: id(), type: "ellipse", pos: [...p(1320, 2500), 250 * sx, 130 * sy], color: "#ffb454" },
-    { id: id(), type: "line", pos: [...p(900, 3080), ...p(1880, 3220)], color: "#d18bff" },
-    { id: id(), type: "arrow_line", pos: [...p(1950, 3100), ...p(3000, 3100)], color: "#ff5d6c" },
-    { id: id(), type: "path", pos: [...p(2040, 2320), ...p(2180, 2250), ...p(2280, 2410), ...p(2450, 2340), ...p(2600, 2520)], color: "#45e0b0" },
-    { id: id(), type: "closed_path", pos: [...p(3000, 2200), ...p(3330, 2080), ...p(3450, 2400), ...p(3150, 2580)], color: "#8a9bff" },
-    { id: id(), type: "point", pos: p(2500, 2800), color: "#ff5d6c" },
-    { id: id(), type: "point", pos: p(2452, 2868), color: "#45c8ff" },
-    { id: id(), type: "point", pos: p(2620, 2904), color: "#9be564" },
-    { id: id(), type: "point", pos: p(2380, 2740), color: "#ffe66d" },
+    // ---- row 1 ----
+    { id: id(), type: "rect", tag: "矩形 01", pos: R(620, 980, 760, 440), color: "#ffe66d" },
+    {
+      id: id(),
+      type: "polygon",
+      tag: "多边形 02",
+      pos: [...p(2050, 970), ...p(2310, 1070), ...p(2350, 1290), ...p(2130, 1400), ...p(1850, 1370), ...p(1740, 1130)],
+      color: "#9be564",
+    },
+    { id: id(), type: "circle", tag: "圆 03", pos: [...p(3380, 1200), 200 * sx], color: "#45c8ff" },
+    // ---- row 2 ----
+    { id: id(), type: "ellipse", tag: "椭圆 04", pos: [...p(1000, 2180), 320 * sx, 170 * sy], color: "#ffb454" },
+    { id: id(), type: "path", tag: "路径 05", pos: pathPos, color: "#45e0b0" },
+    { id: id(), type: "closed_path", tag: "闭合路径 06", pos: closedPos, color: "#8a9bff" },
+    // ---- row 3 ----
+    { id: id(), type: "line", tag: "直线 07", pos: [...p(620, 3160), ...p(1320, 3270)], color: "#d18bff" },
+    { id: id(), type: "arrow_line", tag: "箭头 08", pos: [...p(1760, 3200), ...p(2540, 3200)], color: "#ff5d6c" },
+    { id: id(), type: "point", tag: "点 09", pos: p(3350, 3200), color: "#ff5d6c" },
   ]
   return out
 }
