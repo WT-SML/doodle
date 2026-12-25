@@ -122,7 +122,7 @@ function currentZoom() {
 
 function hoverShapeLabel(info) {
   if (!info) return "—"
-  const type = shapeTypeLabels[info.type] || info.type || "形状"
+  const type = shapeTypeLabels[info.type] || info.type || "标注"
   const id = info.id != null ? ` #${info.id}` : ""
   const tag = info.tag ? ` · ${info.tag}` : ""
   return `${type}${id}${tag}`
@@ -141,7 +141,7 @@ const statusItems = computed(() => {
     { key: "提交实例", val: (point?.instances ?? 0).toLocaleString() },
     { key: "draw calls", val: `${point?.drawCalls ?? "—"} / ${shape?.drawCalls ?? "—"}` },
     {
-      key: "DPR shape / base",
+      key: "DPR 标注 / base",
       val: `${s?.shapeDpr ?? "—"} / ${s?.dpr ?? state.dpr}${s?.shapeDprMode === "interaction" ? " · 交互自适应" : ""}`,
     },
     { key: "render CPU", val: s?.lastRender ? `${s.lastRender.cpuMs.toFixed(2)} ms` : "—" },
@@ -150,7 +150,7 @@ const statusItems = computed(() => {
       val: `${shape?.primitiveInstances ?? "—"} / ${shape?.pathInstances ?? shape?.pathSegments ?? "—"}`,
     },
     { key: "缩放", val: formatZoom(currentZoom()) },
-    { key: "形状数", val: (s?.shapeCount ?? 0).toLocaleString() },
+    { key: "标注数", val: (s?.shapeCount ?? 0).toLocaleString() },
     {
       key: "点云数（可见 / 总）",
       val: `${(s?.pointCloudCount ?? 0).toLocaleString()} / ${state.cloudCount.toLocaleString()}`,
@@ -382,7 +382,7 @@ function addShowcase() {
   state.stats = d.getStats()
 }
 function addEditablePoints(n) {
-  return withBusy(`生成 ${n.toLocaleString()} 可编辑点`, () => {
+    return withBusy(`生成 ${n.toLocaleString()} 标注点`, () => {
     const s = state.viewer.source
     const shapes = randomEditablePoints(n, s.width, s.height)
     state.doodle.addShapes(shapes)
