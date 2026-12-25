@@ -95,7 +95,6 @@ const state = reactive({
 })
 
 const cloudLoaded = computed(() => state.cloudCount > 0)
-const pointCount = computed(() => state.stats?.pointCloudCount ?? 0)
 const queryWhereOptions = {
   none: "无附加条件",
   red: "R ≥ 200",
@@ -170,7 +169,15 @@ const statusItems = computed(() => {
         ? `${Math.round(state.mouseWorld.x)}, ${Math.round(state.mouseWorld.y)} px`
         : "—",
   })
-  items.push({ key: "命中", val: hoverShapeLabel(state.hoverShapeInfo) })
+  const hoveredPoint = state.hoverPoint
+  items.push({
+    key: "命中",
+    val: state.hoverShapeInfo
+      ? hoverShapeLabel(state.hoverShapeInfo)
+      : hoveredPoint
+        ? `点云 #${hoveredPoint.index} · ${hoveredPoint.color || ""} · (${Number(hoveredPoint.x).toFixed(1)}, ${Number(hoveredPoint.y).toFixed(1)})`
+        : "—",
+  })
   return items
 })
 
@@ -456,8 +463,7 @@ function loadCloud(n) {
     state.cloudInfo = { ...info, genMs }
     state.stats = state.doodle.getStats()
     state.queryResult = null
-    const mode = info.worker ? "Worker 异步" : "主线程回退"
-    message.success(`${n.toLocaleString()} 点云已加载 · ${mode} · ${Math.round(info.buildMs + (info.uploadMs || 0))} ms`)
+    message.success(`${n.toLocaleString()} 点云已加载 · ${Math.round(info.buildMs + (info.uploadMs || 0))} ms`)
   })
 }
 
@@ -706,16 +712,6 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section v-if="state.hoverPoint || state.selectedCloud" class="d2-block">
-          <div class="d2-label">点信息</div>
-          <div v-if="state.hoverPoint" class="d2-hover">
-            读取点 #{{ state.hoverPoint.index }} · {{ state.hoverPoint.color || '' }} · ({{ state.hoverPoint.x.toFixed(1) }}, {{ state.hoverPoint.y.toFixed(1) }})
-          </div>
-          <div v-if="state.selectedCloud" class="d2-hover">
-            已点击只读点 #{{ state.selectedCloud.index }}（仅查看，不参与编辑）
-          </div>
-        </section>
-
         <section class="d2-block">
           <div class="d2-label">点云</div>
           <div class="d2-grid d2-grid-4">
@@ -750,7 +746,6 @@ onBeforeUnmount(() => {
           <div v-if="state.cloudInfo" class="d2-note">
             首次可交互 {{ Math.round(state.cloudInfo.buildMs + (state.cloudInfo.uploadMs || 0)) }} ms
             · build {{ Math.round(state.cloudInfo.buildMs) }} ms
-            · {{ state.cloudInfo.worker ? 'Worker 异步' : '主线程回退' }}
           </div>
           <div v-if="state.categories.length" class="d2-filter">
             <div class="d2-filter-head">
@@ -770,10 +765,6 @@ onBeforeUnmount(() => {
                 <span>{{ c.other ? "其他" : c.hex }}</span>
                 <b>{{ c.count.toLocaleString() }}</b>
               </button>
-            </div>
-            <div class="d2-note">
-              {{ state.filtering ? `筛选构建 ${Math.round(state.filterProgress * 100)}%…` : `显示 ${pointCount.toLocaleString()} / ${state.cloudCount.toLocaleString()}` }}
-              · 取消类别 → 子集重新聚合 LOD；筛选用 Worker 异步构建
             </div>
           </div>
           <div class="d2-query" :class="{ disabled: !cloudLoaded }">
@@ -1130,10 +1121,6 @@ onBeforeUnmount(() => {
 .d2-query-result b { color: #e5f2fd; }
 .d2-query-row { display: flex; align-items: center; gap: 4px; color: #8ca6bd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d2-query-row i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-.d2-hover {
-  margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 11px; line-height: 1.45;
-  background: #11231c; border: 1px solid #1e4a3a; color: #a9ebd0;
-}
 .d2-stage { flex: 1; min-width: 0; position: relative; background: #0a0e14; }
 .d2-osd { width: 100%; height: 100%; background: #0a0e14; }
 .d2-toolbar {
