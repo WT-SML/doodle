@@ -2,7 +2,7 @@
 
 Doodle 是基于 OpenSeadragon 的 DeepZoom 标注插件。它采用三层 WebGL2 / Canvas2D 渲染，支持点云、LOD、类别筛选与属性查询，同时提供轻量的可编辑标注 API。本页说明如何安装、初始化并调用核心 API。
 
-> 贡献：红叶 — Doodle 作者与主要开发者
+> 贡献：[红叶](https://github.com/WT-SML) — Doodle 作者与主要开发者
 
 [![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](https://www.npmjs.com/package/@wtsml/doodle) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
@@ -365,7 +365,7 @@ getShapes() 返回可编辑 shapes 的深拷贝（不含点云）；Demo 的「�
 
 ---
 
-**贡献：红叶 — Doodle 作者与主要开发者**
+**贡献：[红叶](https://github.com/WT-SML) — Doodle 作者与主要开发者**
 
 [在线文档](https://wt-sml.github.io/doodle/docs/) · [在线 Demo](https://wt-sml.github.io/doodle/) · [GitHub](https://github.com/WT-SML/doodle) · [English README](./README.en.md)
 

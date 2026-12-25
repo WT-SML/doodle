@@ -2,7 +2,7 @@
 
 Doodle is a DeepZoom annotation plugin built on OpenSeadragon. It uses a three-layer WebGL2 / Canvas2D renderer, with point clouds (LOD, category filters, attribute queries) and a lightweight editable annotation API. This page covers installation, setup and the core API.
 
-> Contribution: 红叶 — author and primary developer of Doodle
+> Contribution: [红叶](https://github.com/WT-SML) — author and primary developer of Doodle
 
 [![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](https://www.npmjs.com/package/@wtsml/doodle) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
@@ -365,7 +365,7 @@ Yes. Edit state lives per instance in _editState, so selection, dragging and cal
 
 ---
 
-**Contribution: 红叶 — author and primary developer of Doodle**
+**Contribution: [红叶](https://github.com/WT-SML) — author and primary developer of Doodle**
 
 [Documentation](https://wt-sml.github.io/doodle/docs/) · [Live demo](https://wt-sml.github.io/doodle/) · [GitHub](https://github.com/WT-SML/doodle) · [中文 README](./README.md)
 

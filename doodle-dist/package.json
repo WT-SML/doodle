@@ -37,7 +37,10 @@
     "webgl2",
     "point-cloud"
   ],
-  "author": "红叶",
+  "author": {
+    "name": "红叶",
+    "url": "https://github.com/WT-SML"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

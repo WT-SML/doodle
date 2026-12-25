@@ -1,6 +1,6 @@
 # Doodle v2.0.0
 
-> Contribution: 红叶 — author and primary developer of Doodle
+> Contribution: [红叶](https://github.com/WT-SML) — author and primary developer of Doodle
 
 A new three-layer WebGL2 renderer, point clouds and a redesigned floating interface.
 

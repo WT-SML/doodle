@@ -1,6 +1,6 @@
 # Doodle v2.0.0
 
-> 贡献：红叶 — Doodle 作者与主要开发者
+> 贡献：[红叶](https://github.com/WT-SML) — Doodle 作者与主要开发者
 
 全新的三层 WebGL2 渲染核心、点云与重做后的悬浮式交互界面。
 

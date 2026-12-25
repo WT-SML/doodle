@@ -11,6 +11,7 @@ const GITHUB_URL = "https://github.com/WT-SML/doodle"
 const DOCS_URL = "https://wt-sml.github.io/doodle/docs/"
 const DEMO_URL = "https://wt-sml.github.io/doodle/"
 const ISSUES_URL = "https://github.com/WT-SML/doodle/issues"
+const AUTHOR = "[红叶](https://github.com/WT-SML)"
 
 const slug = (text) =>
   text
@@ -55,7 +56,7 @@ function buildReadme(lang) {
     ? {
         install: "从 npm 安装",
         installColon: "：",
-        contribution: "贡献：红叶 — Doodle 作者与主要开发者",
+        contribution: `贡献：${AUTHOR} — Doodle 作者与主要开发者`,
         links: `[在线文档](${DOCS_URL}) · [在线 Demo](${DEMO_URL}) · [GitHub](${GITHUB_URL}) · [English README](./README.en.md)`,
         toc: c.tocTitle,
         methodCols: ["方法", "说明"],
@@ -66,7 +67,7 @@ function buildReadme(lang) {
     : {
         install: "Install from npm",
         installColon: ":",
-        contribution: "Contribution: 红叶 — author and primary developer of Doodle",
+        contribution: `Contribution: ${AUTHOR} — author and primary developer of Doodle`,
         links: `[Documentation](${DOCS_URL}) · [Live demo](${DEMO_URL}) · [GitHub](${GITHUB_URL}) · [中文 README](./README.md)`,
         toc: c.tocTitle,
         methodCols: ["Method", "Description"],

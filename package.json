@@ -3,7 +3,10 @@
   "private": true,
   "version": "2.0.0",
   "description": "基于 OpenSeadragon 的 DeepZoom 标注插件：WebGL2 渲染、可编辑标注与点云。",
-  "author": "红叶",
+  "author": {
+    "name": "红叶",
+    "url": "https://github.com/WT-SML"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
