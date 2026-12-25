@@ -18,7 +18,6 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   RotateCw,
-  RotateCcw,
 } from "@lucide/vue"
 import { createDoodle } from "../doodle2/main.js"
 import { cssToWorld } from "../doodle2/camera.js"
@@ -949,9 +948,6 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <button class="d2-tool" aria-label="复位" data-tip="复位" @click="resetViewTransform">
-            <RotateCcw :size="18" :stroke-width="1.9" />
-          </button>
         </div>
         <div v-if="state.busy" class="d2-busy">
           <div class="d2-busy-card">
