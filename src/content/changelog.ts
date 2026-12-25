@@ -160,11 +160,15 @@ export const changelogContent: Record<Lang, ChangelogContent> = {
         date: "2025-07-30",
         badge: "1.x",
         title: "v1.0.1 高分辨率修复",
-        summary: "修复高分辨率场景下的显示异常。",
+        summary: "修复高分辨率场景下的显示异常，提升 HiDPI 屏幕上的显示效果。",
         groups: [
           {
             label: "修复",
-            items: ["高分辨率下出现的异常。"],
+            items: ["修复高分辨率（HiDPI）场景下出现的显示异常。"],
+          },
+          {
+            label: "升级建议",
+            items: ["建议 1.0.0 用户升级到此版本。"],
           },
         ],
       },
@@ -173,11 +177,17 @@ export const changelogContent: Record<Lang, ChangelogContent> = {
         date: "2025-07-30",
         badge: "Initial",
         title: "v1.0.0 首个版本",
-        summary: "初代版本发布：完成基础绘图与标注能力。",
+        summary: "首个公开版本：基于 OpenSeadragon + PixiJS 的 DeepZoom 标注插件，提供基础图形绘制、编辑与大批量图形同屏渲染能力。",
         groups: [
           {
             label: "新增",
-            items: ["首个公开版本，提供完整的标注绘制与基础编辑能力。"],
+            items: [
+              "首个公开版本：支持矩形、多边形、圆、椭圆、路径、闭合路径、直线、箭头、点 9 种基础图形。",
+              "支持添加 / 更新 / 删除、选中与拖动编辑，以及缩放、平移等基础视图操作。",
+              "提供 createDoodle 配置与 onAdd / onRemove / onUpdate 等回调，便于接入业务状态。",
+              "提供描边宽度、默认 / 画笔颜色、点半径与命中半径等基础配置。",
+              "支持数十万可交互图形同屏渲染。",
+            ],
           },
         ],
       },
@@ -322,11 +332,15 @@ export const changelogContent: Record<Lang, ChangelogContent> = {
         date: "2025-07-30",
         badge: "1.x",
         title: "v1.0.1 high-resolution fix",
-        summary: "Fixed display anomalies on high-resolution displays.",
+        summary: "Fixes display anomalies on high-resolution displays and improves HiDPI rendering.",
         groups: [
           {
             label: "Fixes",
-            items: ["Display anomalies at high resolution."],
+            items: ["Fixed display anomalies on high-resolution (HiDPI) screens."],
+          },
+          {
+            label: "Upgrade note",
+            items: ["Upgrading from 1.0.0 is recommended."],
           },
         ],
       },
@@ -335,11 +349,17 @@ export const changelogContent: Record<Lang, ChangelogContent> = {
         date: "2025-07-30",
         badge: "Initial",
         title: "v1.0.0 initial release",
-        summary: "The first release: drawing and annotation fundamentals in place.",
+        summary: "First public release: a DeepZoom annotation plugin built on OpenSeadragon + PixiJS, with basic drawing and editing plus large-scale interactive shape rendering.",
         groups: [
           {
             label: "Added",
-            items: ["The first public release with complete annotation drawing and basic editing."],
+            items: [
+              "First public release: 9 basic shapes — rect, polygon, circle, ellipse, path, closed_path, line, arrow_line and point.",
+              "Add / update / remove shapes, selection and drag editing, plus zoom and pan view controls.",
+              "createDoodle options and onAdd / onRemove / onUpdate callbacks for wiring up app state.",
+              "Stroke width, default / brush color, point radius and hit radius settings.",
+              "Renders hundreds of thousands of interactive shapes on one canvas.",
+            ],
           },
         ],
       },
