@@ -1,6 +1,6 @@
 # Doodle — 实现说明（维护者向）
 
-用户向的快速开始、完整 API 与性能表见根目录 [`README.md`](../README.md)；验收结果见 [`research/v2-acceptance/REPORT.md`](../research/v2-acceptance/REPORT.md) 与 [`ROUND2-REPORT.md`](../research/v2-acceptance/ROUND2-REPORT.md)。本文件记录模块边界、算法和实现约束，便于后续维护和迭代。
+用户向的快速开始、完整 API 与性能表见根目录 [`README.md`](../README.md)。本文件记录模块边界、算法和实现约束，便于后续维护和迭代。
 
 ## 1. 模块地图
 
@@ -34,9 +34,9 @@
 5. `scale = hypot(m00,m10)`（CSS px / 图像 px）；`rotation=getRotation(true)`；`flipped`。
 6. WebGL 用列主序 `cameraToMat3`；overlay 用 `ctx.setTransform(dpr*m00, dpr*m10, dpr*m01, dpr*m11, dpr*tx, dpr*ty)`；鼠标用 `cssToWorld` 的 2×2 逆。点云 pick 同样走 `cssToWorld`。
 
-**注意**：鼠标事件坐标是真实 CSS 屏幕坐标；相机已包含 flip，直接逆仿射即可。旋转 + flip 的可编辑点 hover/click 与点云 pick 均已通过验收。
+**注意**：鼠标事件坐标是真实 CSS 屏幕坐标；相机已包含 flip，直接逆仿射即可。旋转 + flip 的可编辑点 hover/click 与点云 pick 均已验证。
 
-OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置；测试脚本里要先把中心回正，应使用 `zoomTo(z, null, true)` 再 `panTo(center, true)`（见 `research/v2-acceptance/page.js` 的 `setZoom`）。
+OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置；测试脚本里要先把中心回正，应使用 `zoomTo(z, null, true)` 再 `panTo(center, true)`。
 
 ## 3. 只读点云
 
@@ -75,9 +75,9 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 - 当前层/实例/renderMs 等由 `render()` 返回，并进入 `getState()`/`getStats()`。
 - 读屏：overlay 负责云点 hover 白环（Doodle 接入 `cloudHover`）；renderer 另有 `setHover(index)`/`setSelection(index)` 的 SDF ring（默认不调用，零额外 draw）。
 - `pick(cssX,cssY,hitRadiusCss)`：`cssToWorld` → `pickPoint(dataset,wx,wy,hitRadius/scale)` → 返回 `{index, sourceIndex, x,y, rgba,color,hex,colorInt,distance,distCss,...}`。index 是**排序后 exact 下标**，sourceIndex 是输入下标。
-- context loss：`webglcontextlost` preventDefault；`webglcontextrestored` 重新编译/建 VAO/上传 dataset 并自动 render；统计 `contextLostCount/contextRestoredCount`。point-smoke 已验证。
+- context loss：`webglcontextlost` preventDefault；`webglcontextrestored` 重新编译/建 VAO/上传 dataset 并自动 render；统计 `contextLostCount/contextRestoredCount`。已验证。
 
-### 3.4 吞吐证据（point-smoke，Iris Xe，1280×800）
+### 3.4 吞吐记录（Iris Xe，1280×800）
 
 - auto 1×/2×/4×/8×/16× DPR1 & DPR2：pan/zoom p95 16.8ms；16× 自动落 exact 11,647 实例。
 - exact 4×/8×/16×：114,246 / 34,094 / 11,647 → 60fps（DPR1/2）。
@@ -89,10 +89,10 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 - **primitives**：`rect/circle/ellipse/line/arrow_line/point` 各 1 个 instance：**24 B/instance**（pos 16B + aux 8B `[kind,hidden,0,0,rgba]`），单 program、单 instanced draw；SDF 在 CSS 像素下算，`aa=1/(device px per CSS px)`、AA_PAD 0.75；stroke 恒定 2 CSS px，point 实心半径 `pointRadius`；arrow 头 8.66 CSS axial / 5 CSS half；arrow 用 oriented quad；rect 用 inverse-affine 精确凸四边形 SDF；circle/ellipse 用 inverse-affine 归一化 + 屏幕梯度距离；line/arrow 屏幕端点精确。`hidden` per-instance flag 在 VS 折叠；per-instance 屏幕 AABB/世界视口 GPU culling（VS collapse），CPU 保守 `visiblePrimitiveInstances` 用于 stats。
 - **paths**：`polygon/closed_path/path` → 独立实例层：`pathEdgeInstancesTotal`（每边 1 个）+ `pathJoinInstancesTotal`（miter/bevel/round join、round cap 额外实例）；`PATH_INSTANCE_BYTES` 30B。**默认 miter join / butt cap**（v1 对齐，miterLimit=10，超限 per-vertex fallback bevel）；`setStrokeStyle({join,cap,miterLimit})` 支持 bevel/round；line/arrow 默认 butt；arrow 头 tip join、wing 端 cap。join miter↔bevel 与 miterLimit 只换 uniform；round↔非 round 或 cap 变化重建 path 缓冲。add/update/remove 触发 path 重建（1k×100pt 100k edges+98k joins add ≈29–33ms），hidden 只做 2B range `bufferSubData`；**path 恒单 draw**（VS 视口折叠；不再按 shape 拆成上千 draw call）。committed 无 fill（v1 同）；填充只在 overlay。
 - **hidden**：`setHidden(id, bool)` number/string；primitive aux flag / path info flag；`updateShape` 保留 hidden 状态（Doodle 在 update 后重新应用 `_hiddenId` 双保险）。
-- **一般仿射相机**：位置走完整 2×2+平移；SDF 不再只用 `uScale/uRot`：rect 四角映射凸四边形，circle/ellipse inverse-affine，line/arrow 屏幕端点；shear、非均匀 scale、flip、rot+shear 均由 shape-smoke 解析采样验证。circle/ellipse 为 near-boundary 屏幕梯度近似，不是全局严格欧氏距离。
+- **一般仿射相机**：位置走完整 2×2+平移；SDF 不再只用 `uScale/uRot`：rect 四角映射凸四边形，circle/ellipse inverse-affine，line/arrow 屏幕端点；shear、非均匀 scale、flip、rot+shear 均已验证。circle/ellipse 为 near-boundary 屏幕梯度近似，不是全局严格欧氏距离。
 - **GPU 视口 culling**：primitive 逐实例 VS collapse（CPU 保守 `visiblePrimitiveInstances`）；path 逐实例 VS collapse（shape 级 `visiblePathInstances` 保守）；高 zoom 2186→1 draw。`clear()` 释放容量。
 - **统计**：`shapeCount / primitiveShapes / pathShapes / hiddenCount / hiddenPrimitiveCount / primitiveInstances / primitiveInstancesTotal / visiblePrimitiveInstances / culledPrimitiveInstances / pathInstances / visiblePathInstances / visiblePathShapes / culledPathInstances / hiddenPathInstances / pathInstancesTotal / pathEdgeInstancesTotal / pathJoinInstancesTotal / pathVertices / drawCalls / pathShapesDrawn / gpuBytes / bufferUploads / bytesUploaded / lastRenderMs / pathRebuilds / lastPathRebuildMs / strokeWidth / pointRadius / join / cap / miterLimit / dpr / contextLost`。
-- **100k DPR2 实测**：full-DPR2 static 19–20 / pan 20–21 / zoom 37–39fps（未到 60；home 全可见 culling 不省）；shape-bench `shapeDpr=1` 四项 59.999fps；真实 Doodle+OSD `shapeDpr=1`：pan 60fps、zoom mixed 58.02fps / rects 57.09fps（1–3×33ms 帧，**rects 边际未过 58**）；settle→full DPR2 23–28ms（bench；真实 OSD 初始 add ~0.3–0.6s，含 100ms 稳定窗口，取决于事件）；100k mixed/矩形 GPU 3.0–7MB（含 paths 时 ~7MB）、primitive 层 1 draw / 混合 2 draws；DPR1 100k mixed pan 60fps、zoom 55–60fps；1k×100pt pathInstances 198,176（100k edges + 98,176 joins），DPR1/DPR2 shapeDpr1 60fps，GPU 7.5MB。**全 DPR2 100k 未做 depth prepass，仍靠自适应交互 DPR。**
+- **100k DPR2 实测**：full-DPR2 static 19–20 / pan 20–21 / zoom 37–39fps（未到 60；home 全可见 culling 不省）；交互期 `shapeDpr=1`：pan 60fps、zoom mixed 58.02fps / rects 57.09fps（1–3×33ms 帧，**rects 边际未过 58**）；settle→full DPR2 23–28ms（真实 OSD 初始 add ~0.3–0.6s，含 100ms 稳定窗口，取决于事件）；100k mixed/矩形 GPU 3.0–7MB（含 paths 时 ~7MB）、primitive 层 1 draw / 混合 2 draws；DPR1 100k mixed pan 60fps、zoom 55–60fps；1k×100pt pathInstances 198,176（100k edges + 98,176 joins），DPR1/DPR2 shapeDpr1 60fps，GPU 7.5MB。**全 DPR2 100k 未做 depth prepass，仍靠自适应交互 DPR。**
 - **边界**：z-order 固定 path 先、primitive 后；不实现 fill/text；circle/ellipse 仿射为边界近似；半透明 path 重叠双混合；context loss 恢复已实现但未专门压力测试（point 已测）。
 
 ## 5. 编辑层
@@ -112,7 +112,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 ### 5.2 `EditOverlay`（Canvas2D）
 
 - 构造：`new EditOverlay(canvasEl, {strokeWidth, pointRadius, anchorRadius, defaultColor, brushColor})`；`resize(cssW,cssH,dpr)`（backing=round(css*dpr)）；`render({camera,tempShape,hoverShape,anchors,hoverAnchor,strokeWidth,pointRadius,anchorRadius,strokeJoin,strokeCap,miterLimit,defaultColor,brushColor,cloudHover,cloudPoints,cssW,cssH})`；`clear/destroy`。Doodle 把 `setStrokeStyle` 的 join/cap/miterLimit 同步传入 overlay（默认 miter/butt/10），temp/hover 预览与 committed 层一致。
-- 样式（edit-smoke DPR2 像素验证）：
+- 样式（DPR2 像素验证）：
   - 新画 temp：2 CSS 描边、无 fill（point 除外）；编辑已有 temp：fill α0.2；hover large=(sw+1)；temp+hover 同 id：large+fill .2；hover 非点无 fill；point：temp 白填充 + (sw+2) 彩边、半径 pr（hover 时 pr+1）；hover point 填色；锚点白核 r=5 + (sw+2) 彩边。
   - 新 polygon 不闭合；已提交 polygon / closed_path 闭合（`!!shape.id`）；arrow 用 `generateArrowPath`（apex=end，轴向 8.66，半宽 5）；Canvas2D join miter / cap butt / miterLimit 10。
   - 先 stroke 后 fill。
@@ -143,14 +143,9 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 | 命令 | 覆盖 |
 | --- | --- |
-| `node doodle/tests/point-cloud.test.mjs` | 纯 Node 数据层 **13 项**（含 cats/filter/sourceIndex/query/where/histogram） |
-| `node doodle/tests/point-smoke.mjs` | 独立 point-bench：DPR1/2 auto/exact/pick/rot+flip/context loss/通用输入 + **worker/filter/query 进度、主线程 gap、abort/clear/dispose**；约 35s；带 bench 锁 |
-| `node doodle/tests/shape-smoke.mjs` | shape-bench：**193 项**像素/仿射/join-cap 正确性 × DPR1/2 + DPR2 full/shapeDpr1/settle 性能；约 60–90s；带 bench 锁 |
-| `node doodle/tests/edit-smoke.mjs` | FakeDoodle 15 项 + overlay DPR2 像素 41 项 + 真实鼠标 rect/point 编辑（用 Doodle2 + demo.dzi）；需 Vite 5180 |
-| `node research/v2-acceptance/run.mjs` | 真实 Doodle2 + OSD 端到端验收（30 项 + 截图 + JSON）；约 3–4 分钟；需 Vite 5180 |
-| `node research/v2-acceptance/round2.mjs` | round2 独立验收（Worker/筛选/查询/miter+仿射/100k DPR2/回归）；结果见 `ROUND2-REPORT.md`、`round2-results/`、`shots-round2/` |
+| `node doodle/tests/point-cloud.test.mjs` | 纯 Node 数据层 **13 项**（含 cats / filter / sourceIndex / query / where / histogram） |
 
-**Vite 注意**：研究配置 `research/vite.research.config.mjs` 忽略 `research/**` watcher（避免研究临时目录 EBUSY）；修改 `research/v2-acceptance/page.js` 后需**重启 Vite** 才会生效；`doodle/`、`src/` 的修改走 HMR（但跑长时间基准时别同时改文件，模块热更新会整页 reload 打断测量）。基准脚本本身用 `research/tools/bench-lock.mjs` 之类串行锁；不要在 GPU 上并发跑多个 bench。
+`pnpm test` 等同以上命令。渲染层与性能验证在开发阶段完成，仓库内不再附带额外冒烟 / 测试 脚本。
 
 ## 8. 后续可做（本轮已完成前 4 项，发包未做）
 

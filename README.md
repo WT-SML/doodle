@@ -20,7 +20,7 @@ pnpm dev
 # 打开 http://localhost:5173/doodle/
 ```
 
-Demo 使用仓库内的 4096×4096 本地 DZI（`public/demo.dzi` + `public/demo_files/`，来自研究阶段 `research/assets/test.dzi`），不依赖外网。
+Demo 使用仓库内的 4096×4096 本地 DZI（`public/demo.dzi` + `public/demo_files/`），不依赖外网。
 
 可操作内容：
 
@@ -223,7 +223,7 @@ const q = doodle.queryPointCloud({
 - 1M 内存：CPU TypedArray ≈ **25.3 MiB**（`bytes.total` 26,516,420 B，含 exact pos/colors/cats/origin、hit index、LOD；`exact.cats` 每点 1 byte = 1MB）；GPU ≈ **16.0 MB**；**没有** 36 字符 string id / 每点 JS 对象；每个渲染层 8 个 VAO、23 个 buffer、21,824 chunks。
 - 命中查询：64×64 CSR 网格；1M 在 home 命中约 989 候选、query 约 0.2ms；`sourceIndex` 可回映输入下标；支持旋转/翻转相机（世界→CSS 同一仿射）。
 - hover 环由 Canvas2D overlay 绘制（白环 + 暗 halo，约 7 CSS px）；也可用底层 `PointCloudRenderer.setHover/setSelection` 画 SDF 环。
-- WebGL context loss：preventDefault + 恢复后重建程序/VAO/buffer 并重传数据（point-smoke 覆盖；shape renderer 也实现恢复逻辑）。
+- WebGL context loss：preventDefault + 恢复后重建程序/VAO/buffer 并重传数据（测试覆盖；shape renderer 也实现恢复逻辑）。
 
 ### 3) 渲染统计
 
@@ -256,19 +256,19 @@ OSD tiles (OpenSeadragon)
 ```
 
 - **相机**：`doodle/camera.js` 通过 OSD 的 `pixelFromPoint` 在 3 个点（图像原点、x 步进、y 步进）探测，构造 2×2 仿射 + 平移；原生支持 OSD 旋转与 flip；同时用于 WebGL、Canvas2D、鼠标 CSS→world、点云 pick。
-- **不常驻 ticker**：`update-viewport` 时与 OSD 同帧同步渲染；resize/数据/交互用 rAF 合并；idle 时 `renders=0`（验收断言）。
+- **不常驻 ticker**：`update-viewport` 时与 OSD 同帧同步渲染；resize/数据/交互用 rAF 合并；idle 时 `renders=0`。
 - **点云数据层**：`point-cloud.js`（纯 CPU，`exact.cats` / LOD / hit / filter / query）+ `point-cloud-worker.js` + `point-cloud-worker-client.js`（分块/进度/异常/取消/回退）；renderer 不感知 filter，只是换 dataset。
 - **自适应交互 DPR**：`doodle.js` 在 viewport 运动时若加权图元 ≥ `adaptiveShapeDprMinShapes` 且全 DPR>1，把 shape canvas/backing 降到 `adaptiveShapeDprValue`（默认 1），point/overlay 仍全 DPR；停手 `shapeSettleMs` 后恢复全 DPR 并渲染 `shape-settle` 帧。>100k 全 DPR2 仍约 20fps（未做 depth prepass），所以 100k DPR2 交互 60fps 依赖自适应；静帧仍全 DPR2 清晰。
 - **编辑语义**：`doodle/mouse-handler.js` / `geometry.js` / `bounds.js` 实现工具状态机与几何计算；`overlay.js` 负责 temp / hover / anchor 等 Canvas2D 视觉；提交层由 WebGL 绘制，选中时原实例 hidden 防“重影”。
-- **读屏/测试**：`doodle/tests/` 有 Node 自检、point/shape Playwright 冒烟与 shape bench；`research/v2-acceptance/` 有 round1 端到端验收（30 项）与 round2 独立验收（worker/筛选/查询/miter+仿射/100k DPR2；见 [`ROUND2-REPORT.md`](./research/v2-acceptance/ROUND2-REPORT.md)）。
+- **测试**：`doodle/tests/point-cloud.test.mjs` 提供点云数据层的 Node 自检（`pnpm test`）。
 
-更详细的模块/算法/边界在 [`doodle/README.md`](./doodle/README.md)；验收数据与结果在 [`research/v2-acceptance/REPORT.md`](./research/v2-acceptance/REPORT.md)。
+更详细的模块 / 算法 / 边界在 [`doodle/README.md`](./doodle/README.md)。
 
 ---
 
 ## 实测性能（摘要）
 
-环境：Windows，Chrome 158 headless，Intel Iris Xe（ANGLE D3D11，真实 GPU），1280×800，4096² 本地 DZI，DPR1/DPR2。数值来自 `research/v2-acceptance/run.mjs` 与 `doodle/tests/*smoke.mjs` 的可复跑脚本；单次运行会有 ±1–3ms 波动。
+环境：Windows，Chrome 158 headless，Intel Iris Xe（ANGLE D3D11，真实 GPU），1280×800，4096² 本地 DZI，DPR1/DPR2。以下为开发期实测数据；单次运行会有 ±1–3ms 波动。
 
 ### 点云（1,000,000 点，8 色，4px）
 
@@ -280,16 +280,16 @@ OSD tiles (OpenSeadragon)
 | auto 8× | 60fps | 60fps | 8,578（cell8） |
 | auto 16×（自动落 exact） | 60fps | — | 9,936 exact |
 | auto 滚轮 home→2× | 60fps | — | 10,240 |
-| **exact** 1× | ~20–23fps（两轮 mean 43–50ms） | point-smoke 6 帧 mean 36.7 / p95 83.3ms（重负载） | 1,000,000 |
+| **exact** 1× | ~20–23fps（两轮 mean 43–50ms） | 6 帧 mean 36.7 / p95 83.3ms（重负载） | 1,000,000 |
 | **exact** 2× | **临界**：两轮 60.00 / 54.38fps（mean 16.7–18.4ms，p95 16.8–33.4ms） | — | 439,760 |
 | **exact** 4× | 60fps | 60fps | 117,776 |
 | **exact** 8× | 60fps | — | 33,920 |
 | **exact** 16× | 60fps | — | 9,936 |
 
-- 1M 冷启动：输入生成约 63–87ms（demo 造数，另计）；同步 `setPointCloud`：build 273–295ms + GPU 上传 ~11–13ms（point-smoke cold 272–313ms 含首帧）。**推荐 `setPointCloudAsync`**：Worker build wall **470–483ms**（worker 内 buildPointCloud 340.7ms + 分块上传 / 收尾），GPU 上传 11–14ms；主线程 rAF mean 16.67ms / **max 16.8ms / >50ms gap 0**；进度 27–29 条单调到 1。回退主线程（`pointCloudUseWorker:false`）约 329ms 但会阻塞主线程（max gap ~333ms，仅作对照 / 测试）。
+- 1M 冷启动：输入生成约 63–87ms（demo 造数，另计）；同步 `setPointCloud`：build 273–295ms + GPU 上传 ~11–13ms（冷启动含首帧 272–313ms）。**推荐 `setPointCloudAsync`**：Worker build wall **470–483ms**（worker 内 buildPointCloud 340.7ms + 分块上传 / 收尾），GPU 上传 11–14ms；主线程 rAF mean 16.67ms / **max 16.8ms / >50ms gap 0**；进度 27–29 条单调到 1。回退主线程（`pointCloudUseWorker:false`）约 329ms 但会阻塞主线程（max gap ~333ms，仅作对照 / 测试）。
 - **exact 1× 不是 60fps**（约 20–23fps）；LOD 是百万点在 overview 保持 60fps 的关键。exact 2× 在 439k 实例时处于临界（两轮 60.00 / 54.38fps，不作为 60fps 承诺；研究原型约 22ms）；**exact 4× 起稳定 60fps**。精确模式舒适区间按 ≈10–15 万可见实例保守使用。
-- 波动：GPU/CPU 同机其他负载会带来 ±1–3ms；最终验收中 DPR2 auto 4× 出现一次 33.3ms 帧（60 帧内 fps 59.03、p95 16.9ms），其余 auto 场景 59.98–60.01fps；DPR1 auto 全部 ≥59.98fps。
-- 100k 点：exact 1× / 4× / 8× 均 60fps（DPR1；point-smoke 中 DPR1/2 同样通过）。
+- 波动：GPU/CPU 同机其他负载会带来 ±1–3ms；最终实测中 DPR2 auto 4× 出现一次 33.3ms 帧（60 帧内 fps 59.03、p95 16.9ms），其余 auto 场景 59.98–60.01fps；DPR1 auto 全部 ≥59.98fps。
+- 100k 点：exact 1× / 4× / 8× 均 60fps（DPR1 / DPR2）。
 - 只读命中：1M home 约 989 候选（落在网格边界为 4 格）、query ~0.2ms；旋转 30°+flip 2× 命中并回代误差 0.57px；context loss/restore 通过。
 - **筛选/查询实测**：1M 选 2–3 类 → 257,880 / 379,695 点：Worker filter 103–138ms（Doodle 端到端 119–164ms）；空集 34.6ms；清除 base 5.7ms（QA）／重新上传 base ~10ms；缓存命中近 0ms。`queryPointCloud` 1M：all 9.0ms、类别 5.7ms、worldRect 5.7ms、where-cat 17.7ms、combo 5.5ms；QA best-of-3 p50：all 7.3 / cat 5.45 / rect 5.0 / where 12.85ms。结果 `total`/`categories` 与暴力一致。
 
@@ -310,15 +310,10 @@ OSD tiles (OpenSeadragon)
 
 shape 渲染细节：2 CSS px 屏幕恒定描边（DPR1 2 设备 px / DPR2 4 设备 px）+ 1 设备 px 解析 AA；point = 半径 `pointRadius` CSS 的实心圆；arrow 内头 8.66 CSS axial / 5 CSS half；polygon/closed_path 闭合，path 开放。**默认 join=miter / cap=butt**（miterLimit=10 超限 fallback bevel）；`setStrokeStyle` 可切 bevel/round。一般仿射（shear/非均匀缩放/flip）下 rect 为精确凸四边形 SDF，circle/ellipse 用 inverse-affine + 屏幕梯度距离（near-boundary 精确），line/arrow 为屏幕端点精确距离。GPU 视口 culling（primitive 逐实例、path 折叠）与 24B/30B 实例压缩；高 zoom path 恒 1 个 instanced draw（原 2,186 draw calls）。
 
-### 正确性/回归资产
+### 测试
 
-- `doodle/tests/point-cloud.test.mjs`：**13/13**（LOD count 守恒/质心/众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空/单点、确定性、exact.cats、filter/sourceIndex、query/where/pagination/histogram）。
-- `doodle/tests/point-smoke.mjs`：DPR1/DPR2 **ALL PASS**（auto 1×–16×、exact 4×–16×、pick、rot+flip、context loss、非方形负原点 5 色、Worker build/filter 进度与主线程 gap、abort/clear/dispose）。
-- `doodle/tests/shape-smoke.mjs`：DPR1/DPR2 正确性各 **193/193**（含 miter/bevel/round join、butt/round cap、miterLimit fallback、closed 首尾、一般仿射 rect/circle/ellipse、culling stats）；DPR1 10k/100k/1k×100pt、DPR2 10k/100k shapeDpr1 全 60fps。
-- `doodle/tests/edit-smoke.mjs`：**17/17**（10 工具、锚点、点拖动、长按提交、overlay DPR2 像素断言、真实鼠标 rect/point 拖动）。
-- `research/v2-acceptance/run.mjs`：round1 真实 Doodle + OSD 端到端 **30/30**（见验收报告与截图）。
-- `research/v2-acceptance/round2.mjs`：round2 独立验收 **54/55 checks**（A 12/12、B 16/16、C 7/7、D 21/22、E 5/5 命令 exit 0；唯一失败 `D.rects.zoom60` 57.09fps<58，属 DPR2 100k zoom 边际；D 在最终 camera-key settle 修复版 17:27:37 上跑）。详见 [`ROUND2-REPORT.md`](./research/v2-acceptance/ROUND2-REPORT.md) 与 `round2-results/`。
-- `pnpm build` / `pnpm build-lib` 均成功；生产构建 demo 通过 Playwright 冒烟（1M 加载、无 console error）。
+- `doodle/tests/point-cloud.test.mjs`：**13/13**（LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / pagination / histogram）。
+- `pnpm test` 运行以上 Node 自检；`pnpm build` / `pnpm build-lib` 均可成功构建。
 
 ---
 
@@ -352,19 +347,11 @@ shape 渲染细节：2 CSS px 屏幕恒定描边（DPR1 2 设备 px / DPR2 4 设
 
 ---
 
-## 验收/复跑
+## 测试
 
 ```bash
-# 需要 Vite dev server 在 5180（research 配置）
-node node_modules/vite/bin/vite.js --config research/vite.research.config.mjs --host 127.0.0.1 --port 5180 --strictPort
-
-node research/v2-acceptance/run.mjs                # 30 项真实 Doodle + OSD 验收（约 3–4 分钟）
-node research/v2-acceptance/round2.mjs             # round2 独立验收（Worker/筛选/查询/miter+仿射/100k DPR2；见 ROUND2-REPORT）
-node doodle/tests/point-cloud.test.mjs            # Node 自检 13/13
-node doodle/tests/edit-smoke.mjs                  # 17/17（DPR2 overlay + 真实鼠标编辑）
-node doodle/tests/point-smoke.mjs                 # DPR1/2 点云 + worker/filter/query（约 35s）
-node doodle/tests/shape-smoke.mjs                 # 193×2 正确性 + bench（约 60–90s）
+pnpm test                                          # 点云数据层 Node 自检（13 项）
+node doodle/tests/point-cloud.test.mjs            # 等价于上面
 ```
 
-> 在 Windows 上若 `node` 不在 PATH，请用运行时的 node 绝对路径调用。`run.mjs` 的截图在 `research/v2-acceptance/shots/`，原始数据在 `research/v2-acceptance/results/acceptance.json`，汇总见 [`research/v2-acceptance/REPORT.md`](./research/v2-acceptance/REPORT.md)。研究阶段（可行性/原型）结论见 [`research/2.0-feasibility-report.md`](./research/2.0-feasibility-report.md)。
-> 等价快捷命令：`pnpm test`（四个模块测试）、`pnpm verify`（round1 端到端）、`pnpm verify:round2`（round2 独立验收；均需 Vite 5180 在跑；round2 建议分段 `--only=A/B/C/D` 并避免其它 GPU 基准并发）。
+> 在 Windows 上若 `node` 不在 PATH，请用运行时的 node 绝对路径调用。

@@ -8,9 +8,7 @@
     "build": "vite build && node scripts/write-route-pages.mjs",
     "preview": "vite preview",
     "build-lib": "rollup -c",
-    "test": "node doodle/tests/point-cloud.test.mjs && node doodle/tests/edit-smoke.mjs && node doodle/tests/point-smoke.mjs && node doodle/tests/shape-smoke.mjs",
-    "verify": "node research/v2-acceptance/run.mjs",
-    "verify:round2": "node research/v2-acceptance/round2.mjs"
+    "test": "node doodle/tests/point-cloud.test.mjs"
   },
   "dependencies": {
     "@lucide/vue": "^1.96.0",

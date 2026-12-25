@@ -11,9 +11,6 @@ node_modules
 *.local
 .vite-cache
 
-# Acceptance log is referenced by research/v2-acceptance/REPORT.md
-!research/v2-acceptance/run.log
-
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

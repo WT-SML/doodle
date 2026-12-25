@@ -204,14 +204,12 @@ export const docsContent = {
 
     testing: {
       title: "测试与验证",
-      lead: "仓库提供 Node 自检、浏览器冒烟与端到端验收脚本，修改后建议至少跑一遍完整自检。",
+      lead: "仓库提供点云数据层的 Node 自检脚本，修改后可快速回归核心数据逻辑。",
       codeTitle: "本地复跑",
-      code: "pnpm test                                        # 4 个模块自检\npnpm verify                                      # round1 端到端验收\npnpm verify:round2                               # round2 独立验收\n\nnode doodle/tests/point-cloud.test.mjs            # 点云数据层 13 项\nnode doodle/tests/edit-smoke.mjs                 # 编辑 / overlay / 真实鼠标\nnode doodle/tests/point-smoke.mjs                # 点云渲染 / Worker / 筛选 / 查询\nnode doodle/tests/shape-smoke.mjs                # ShapeRenderer 正确性 + bench\nnode research/v2-acceptance/run.mjs              # 真实 Doodle + OSD 端到端\nnode research/v2-acceptance/round2.mjs           # Worker / 筛选 / 查询 / 仿射 / DPR2",
+      code: "pnpm test\n# 等同：node doodle/tests/point-cloud.test.mjs",
       notes: [
-        "point-cloud.test.mjs 覆盖 LOD 守恒、颜色输入、命中、filter / sourceIndex、query / where / 分页 / 直方图。",
-        "point-smoke.mjs 与 shape-smoke.mjs 覆盖 DPR1 / DPR2、auto / exact、Worker 进度与主线程回退、context loss、miter / bevel / round join 与一般仿射 SDF。",
-        "edit-smoke.mjs 覆盖 10 种工具、锚点、点拖动、长按提交、overlay DPR2 与真实鼠标拖动。",
-        "research/v2-acceptance 的端到端验收需要先启动 5180 端口的 Vite server：node node_modules/vite/bin/vite.js --config research/vite.research.config.mjs --host 127.0.0.1 --port 5180 --strictPort；结果与截图保存在 research/v2-acceptance/。",
+        "point-cloud.test.mjs 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。",
+        "渲染正确性与性能验证不在仓库内提供现成脚本，集成后可结合浏览器 DevTools 与 getStats() 自行验证。",
       ],
     },
 
@@ -449,14 +447,12 @@ export const docsContent = {
 
     testing: {
       title: "Testing and verification",
-      lead: "The repository ships Node self-checks, browser smoke tests and end-to-end acceptance scripts. Run at least the full self-check after changes.",
+      lead: "A Node self-check for the point-cloud data layer is included for quick regression of the core data logic.",
       codeTitle: "Reproduce locally",
-      code: "pnpm test                                        # four module self-checks\npnpm verify                                      # round1 end-to-end acceptance\npnpm verify:round2                               # round2 independent acceptance\n\nnode doodle/tests/point-cloud.test.mjs            # point-cloud data layer, 13 checks\nnode doodle/tests/edit-smoke.mjs                 # editing / overlay / real mouse\nnode doodle/tests/point-smoke.mjs                # rendering / worker / filter / query\nnode doodle/tests/shape-smoke.mjs                # ShapeRenderer correctness + bench\nnode research/v2-acceptance/run.mjs              # real Doodle + OSD end-to-end\nnode research/v2-acceptance/round2.mjs           # worker / filter / query / affine / DPR2",
+      code: "pnpm test\n# same as: node doodle/tests/point-cloud.test.mjs",
       notes: [
-        "point-cloud.test.mjs covers LOD conservation, color inputs, picking, filter / sourceIndex, query / where / pagination / histograms.",
-        "point-smoke.mjs and shape-smoke.mjs cover DPR1 / DPR2, auto / exact, worker progress and main-thread fallback, context loss, miter / bevel / round joins and general-affine SDFs.",
-        "edit-smoke.mjs covers all ten tools, anchors, point dragging, long-press commit, DPR2 overlay and real mouse dragging.",
-        "End-to-end acceptance under research/v2-acceptance needs a Vite server on port 5180: node node_modules/vite/bin/vite.js --config research/vite.research.config.mjs --host 127.0.0.1 --port 5180 --strictPort. Results and screenshots live in research/v2-acceptance/.",
+        "point-cloud.test.mjs contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.",
+        "No ready-made rendering or performance harness ships in the repository; after integration, verify with browser DevTools and getStats().",
       ],
     },
 
