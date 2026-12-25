@@ -37,7 +37,8 @@
     "build:readme": "node scripts/build-readme.mjs",
     "preview": "vite preview",
     "build-lib": "rollup -c",
-    "test": "node doodle/tests/point-cloud.test.mjs"
+    "test": "node doodle/tests/point-cloud.test.mjs && tsc -p tsconfig.types.json",
+    "test:types": "tsc -p tsconfig.types.json"
   },
   "dependencies": {
     "@lucide/vue": "^1.96.0",
@@ -59,6 +60,7 @@
     "naive-ui": "^2.41.0",
     "rollup": "^4.34.8",
     "sass": "^1.84.0",
+    "typescript": "^7.1.2",
     "unocss": "^65.4.2",
     "vite": "^6.0.5"
   }

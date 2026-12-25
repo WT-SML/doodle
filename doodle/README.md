@@ -144,8 +144,9 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 | 命令 | 覆盖 |
 | --- | --- |
 | `node doodle/tests/point-cloud.test.mjs` | 纯 Node 数据层 **13 项**（含 cats / filter / sourceIndex / query / where / histogram） |
+| `pnpm test:types` | `tsc -p tsconfig.types.json`：公开类型声明严格检查（配置、标注 / 点云 API、查询与回调） |
 
-`pnpm test` 等同以上命令。渲染层与性能验证在开发阶段完成，仓库内不再附带额外冒烟 / 测试 脚本。
+`pnpm test` 依次运行以上两项。渲染层与性能验证在开发阶段完成，仓库内不再附带额外冒烟 / 测试 脚本。
 
 ## 8. 后续可做（本轮已完成前 4 项，发包未做）
 
@@ -158,7 +159,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 仍未做 / 后续：
 
-- **npm 发布**：`doodle-dist` 已准备为可发布的 `@wtsml/doodle@2.0.0` 包（`doodle.js/min` + `point-cloud-worker.js`、双语 README、LICENSE、第三方声明）；进入 `doodle-dist` 执行 `npm publish`（或 `pnpm publish`）发布。根包仍为 private 工作区。
+- **npm 发布**：`doodle-dist` 已准备为可发布的 `@wtsml/doodle@2.0.0` 包（`doodle.js/min` + `point-cloud-worker.js` + `index.d.ts`、双语 README、LICENSE、第三方声明）；进入 `doodle-dist` 执行 `npm publish`（或 `pnpm publish`）发布。根包仍为 private 工作区。
 - 全 DPR2 100k depth prepass / early-z 或 raster cache（当前 full-DPR2 100k ~20fps，自适应 DPR 是产品路径）。
 - Worker 输入生成也移入 Worker / 流式数据源（当前调用方生成 positions/colors 仍占主线程 ~70–87ms）；筛选改成增量 GPU mask（当前子集重建 ~100–160ms）。
 - 点云按任意数值属性列过滤（当前 `where` 回调可查询任意可推导属性，但未存储独立 attribute 列）；LOD 层按属性筛选仍需重建子集。

@@ -4,7 +4,7 @@ Doodle is a DeepZoom annotation plugin built on OpenSeadragon. It uses a three-l
 
 > Contribution: [红叶](https://github.com/WT-SML) — author and primary developer of Doodle
 
-[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](https://www.npmjs.com/package/@wtsml/doodle) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](https://www.npmjs.com/package/@wtsml/doodle) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![types](https://img.shields.io/badge/types-TypeScript-3178c6.svg)](https://www.typescriptlang.org/)
 
 [Documentation](https://wt-sml.github.io/doodle/docs/) · [Live demo](https://wt-sml.github.io/doodle/) · [GitHub](https://github.com/WT-SML/doodle) · [中文 README](./README.md)
 
@@ -41,7 +41,7 @@ pnpm build-lib           # library -> doodle-dist/
 
 ### 2. Install and import createDoodle
 
-Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports:
+Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):
 
 ```js
 npm install @wtsml/doodle openseadragon
@@ -106,7 +106,7 @@ The complete list of createDoodle(conf) fields. Everything except viewer is opti
 | `pointCloudPointSize` | `4` | Base point radius for the point cloud (CSS px). |
 | `pointCloudLodThreshold` | `13` | LOD threshold: coarsest level with cell × scale ≤ T. |
 | `pointCloudDensity` | `true` | Aggregated LOD points grow by count (4 × clamp(1 + 0.2·log2(count), 1, 2)). |
-| `pointCloudDensityK / Max` | `0.2 / 2` | Growth factor K and maximum multiplier Max used by the density radius. |
+| `pointCloudDensityK / pointCloudDensityMax` | `0.2 / 2` | Growth factor K and maximum multiplier Max used by the density radius. |
 | `pointCloudHitRadius` | `10` | Cloud hover / click hit radius (CSS px). |
 | `pointCloudLod` | `true` | When false, starts in exact mode (auto can still be enabled at runtime). |
 | `pointCloudBuildOptions` | `—` | Default build options forwarded to buildPointCloud. |
@@ -307,16 +307,20 @@ Doodle renders on demand and tunes quality to data size by default; every defaul
 
 ## Testing and verification
 
-A Node self-check for the point-cloud data layer is included for quick regression of the core data logic.
+A Node self-check for the point-cloud data layer and a strict TypeScript declaration check are included for quick regression of the core data logic and the public types.
 
 ### Reproduce locally
 
 ```bash
 pnpm test
-# same as: node doodle/tests/point-cloud.test.mjs
+
+# or run individually
+node doodle/tests/point-cloud.test.mjs
+pnpm test:types
 ```
 
 - point-cloud.test.mjs contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.
+- tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.
 - No ready-made rendering or performance harness ships in the repository; after integration, verify with browser DevTools and getStats().
 
 ## Limits and caveats
@@ -331,7 +335,7 @@ These constraints affect integration choices and performance expectations; pick 
 - **Annotation layer**: Committed shapes are stroke-only (no fill / text); exporting or JSON-serializing huge lists is slow; path / polygon edits rebuild the path buffer; hover at 10k+ shapes relies on RBush + Map.
 - **Worker and bundling**: The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main bundle. Without module workers it falls back to the blocking main thread.
 - **Browser-only**: Doodle depends on the DOM, Canvas and WebGL2; it does not run in Node.js or SSR. Import it on the browser side.
-- **Package contents**: The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included.
+- **Package contents**: The npm package includes doodle.js, doodle.min.js, point-cloud-worker.js and index.d.ts plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included.
 
 ## FAQ
 

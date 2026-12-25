@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "types": [],
+    "lib": ["ES2022", "DOM"],
+    "paths": {
+      "@wtsml/doodle": ["./doodle-dist/index.d.ts"],
+      "@wtsml/doodle/min": ["./doodle-dist/index.d.ts"]
+    }
+  },
+  "include": ["doodle/tests/types.test.ts"]
+}

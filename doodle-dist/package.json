@@ -3,6 +3,7 @@
   "version": "2.0.0",
   "description": "Doodle：基于 OpenSeadragon 的 WebGL2 DeepZoom 标注与点云插件，支持可编辑标注、点云 LOD、类别筛选与属性查询。A WebGL2 DeepZoom annotation & point-cloud plugin for OpenSeadragon.",
   "type": "module",
+  "types": "./index.d.ts",
   "main": "doodle.js",
   "module": "doodle.js",
   "browser": "doodle.js",
@@ -13,12 +14,22 @@
   "jsdelivr": "doodle.min.js",
   "exports": {
     ".": {
+      "types": "./index.d.ts",
       "import": "./doodle.js",
       "default": "./doodle.js"
     },
-    "./min": "./doodle.min.js",
-    "./doodle.js": "./doodle.js",
-    "./doodle.min.js": "./doodle.min.js",
+    "./min": {
+      "types": "./index.d.ts",
+      "default": "./doodle.min.js"
+    },
+    "./doodle.js": {
+      "types": "./index.d.ts",
+      "default": "./doodle.js"
+    },
+    "./doodle.min.js": {
+      "types": "./index.d.ts",
+      "default": "./doodle.min.js"
+    },
     "./point-cloud-worker.js": "./point-cloud-worker.js",
     "./package.json": "./package.json"
   },
@@ -29,7 +40,8 @@
     "README.md",
     "README.en.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "index.d.ts"
   ],
   "keywords": [
     "doodle",
@@ -43,7 +55,8 @@
     "pointcloud",
     "webgl2",
     "webgl",
-    "canvas"
+    "canvas",
+    "typescript"
   ],
   "author": {
     "name": "红叶",

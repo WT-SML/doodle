@@ -43,6 +43,7 @@ export const changelogContent = {
             items: [
               "发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js + point-cloud-worker.js。",
               "提供中文 / 英文 README、MIT LICENSE 与第三方许可声明。",
+              "提供完整 TypeScript 类型声明（index.d.ts），支持 IDE 类型提示与自动补全。",
             ],
           },
           {
@@ -203,6 +204,7 @@ export const changelogContent = {
             items: [
               "Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js + point-cloud-worker.js.",
               "Chinese / English READMEs, MIT LICENSE and third-party notices included.",
+              "Complete TypeScript declarations (index.d.ts) for IDE type hints and autocomplete.",
             ],
           },
           {

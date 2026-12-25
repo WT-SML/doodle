@@ -4,7 +4,7 @@ Doodle 是基于 OpenSeadragon 的 DeepZoom 标注插件。它采用三层 WebGL
 
 > 贡献：[红叶](https://github.com/WT-SML) — Doodle 作者与主要开发者
 
-[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](https://www.npmjs.com/package/@wtsml/doodle) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](https://www.npmjs.com/package/@wtsml/doodle) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![types](https://img.shields.io/badge/types-TypeScript-3178c6.svg)](https://www.typescriptlang.org/)
 
 [在线文档](https://wt-sml.github.io/doodle/docs/) · [在线 Demo](https://wt-sml.github.io/doodle/) · [GitHub](https://github.com/WT-SML/doodle) · [English README](./README.en.md)
 
@@ -41,7 +41,7 @@ pnpm build-lib           # 库 -> doodle-dist/
 
 ### 2. 安装并引入 createDoodle
 
-从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle）：
+从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：
 
 ```js
 npm install @wtsml/doodle openseadragon
@@ -106,7 +106,7 @@ createDoodle(conf) 的完整字段如下。除 viewer 外均可选，未传入�
 | `pointCloudPointSize` | `4` | 点云基础点径（CSS px）。 |
 | `pointCloudLodThreshold` | `13` | LOD 阈值：最粗满足 cell × scale ≤ T 的层。 |
 | `pointCloudDensity` | `true` | LOD 聚合点按 count 放大半径（4 × clamp(1 + 0.2·log2(count), 1, 2)）。 |
-| `pointCloudDensityK / Max` | `0.2 / 2` | 密度半径公式里的增长系数 K 与最大倍率 Max。 |
+| `pointCloudDensityK / pointCloudDensityMax` | `0.2 / 2` | 密度半径公式里的增长系数 K 与最大倍率 Max。 |
 | `pointCloudHitRadius` | `10` | 点云悬停 / 点击命中半径（CSS px）。 |
 | `pointCloudLod` | `true` | false 时初始即 exact（仍可在运行时切回 auto）。 |
 | `pointCloudBuildOptions` | `—` | 透传给 buildPointCloud 的默认构建选项。 |
@@ -307,16 +307,20 @@ Doodle 默认按需渲染，并按数据规模自动调节质量；以下默认�
 
 ## 测试与验证
 
-仓库提供点云数据层的 Node 自检脚本，修改后可快速回归核心数据逻辑。
+仓库提供点云数据层的 Node 自检与 TypeScript 类型声明检查，修改后可快速回归核心数据逻辑与公开类型。
 
 ### 本地复跑
 
 ```bash
 pnpm test
-# 等同：node doodle/tests/point-cloud.test.mjs
+
+# 也可单独执行
+node doodle/tests/point-cloud.test.mjs
+pnpm test:types
 ```
 
 - point-cloud.test.mjs 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。
+- tsconfig.types.json 对 doodle/tests/types.test.ts 做严格模式检查，覆盖配置项、标注 / 点云 API、查询与事件回调签名。
 - 渲染正确性与性能验证不在仓库内提供现成脚本，集成后可结合浏览器 DevTools 与 getStats() 自行验证。
 
 ## 限制与注意事项
@@ -331,7 +335,7 @@ pnpm test
 - **标注层**：committed 形状只描边，不实现 fill / text；大列表导出 / JSON 序列化较慢；path / polygon 增删改会重建 path 缓冲；10k+ 形状的 hover 依赖 RBush + Map。
 - **Worker 与打包**：Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与主 bundle 放在同目录。无 module Worker 时回退主线程（会阻塞）。
 - **仅浏览器**：Doodle 依赖 DOM、Canvas 与 WebGL2，不支持在 Node.js 中直接运行或 SSR；请在浏览器端引入。
-- **包内容**：npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。
+- **包内容**：npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js、index.d.ts，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。
 
 ## 常见问题
 

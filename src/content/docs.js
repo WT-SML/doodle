@@ -14,7 +14,7 @@ export const docsContent = {
         },
         {
           title: "安装并引入 createDoodle",
-          text: "从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle）：",
+          text: "从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：",
           code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// 或本地源码 / 构建产物\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
@@ -48,7 +48,7 @@ export const docsContent = {
         { name: "pointCloudPointSize", def: "4", desc: "点云基础点径（CSS px）。" },
         { name: "pointCloudLodThreshold", def: "13", desc: "LOD 阈值：最粗满足 cell × scale ≤ T 的层。" },
         { name: "pointCloudDensity", def: "true", desc: "LOD 聚合点按 count 放大半径（4 × clamp(1 + 0.2·log2(count), 1, 2)）。" },
-        { name: "pointCloudDensityK / Max", def: "0.2 / 2", desc: "密度半径公式里的增长系数 K 与最大倍率 Max。" },
+        { name: "pointCloudDensityK / pointCloudDensityMax", def: "0.2 / 2", desc: "密度半径公式里的增长系数 K 与最大倍率 Max。" },
         { name: "pointCloudHitRadius", def: "10", desc: "点云悬停 / 点击命中半径（CSS px）。" },
         { name: "pointCloudLod", def: "true", desc: "false 时初始即 exact（仍可在运行时切回 auto）。" },
         { name: "pointCloudBuildOptions", def: "—", desc: "透传给 buildPointCloud 的默认构建选项。" },
@@ -204,11 +204,12 @@ export const docsContent = {
 
     testing: {
       title: "测试与验证",
-      lead: "仓库提供点云数据层的 Node 自检脚本，修改后可快速回归核心数据逻辑。",
+      lead: "仓库提供点云数据层的 Node 自检与 TypeScript 类型声明检查，修改后可快速回归核心数据逻辑与公开类型。",
       codeTitle: "本地复跑",
-      code: "pnpm test\n# 等同：node doodle/tests/point-cloud.test.mjs",
+      code: "pnpm test\n\n# 也可单独执行\nnode doodle/tests/point-cloud.test.mjs\npnpm test:types",
       notes: [
         "point-cloud.test.mjs 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。",
+        "tsconfig.types.json 对 doodle/tests/types.test.ts 做严格模式检查，覆盖配置项、标注 / 点云 API、查询与事件回调签名。",
         "渲染正确性与性能验证不在仓库内提供现成脚本，集成后可结合浏览器 DevTools 与 getStats() 自行验证。",
       ],
     },
@@ -225,7 +226,7 @@ export const docsContent = {
         { title: "标注层", text: "committed 形状只描边，不实现 fill / text；大列表导出 / JSON 序列化较慢；path / polygon 增删改会重建 path 缓冲；10k+ 形状的 hover 依赖 RBush + Map。" },
         { title: "Worker 与打包", text: "Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与主 bundle 放在同目录。无 module Worker 时回退主线程（会阻塞）。" },
         { title: "仅浏览器", text: "Doodle 依赖 DOM、Canvas 与 WebGL2，不支持在 Node.js 中直接运行或 SSR；请在浏览器端引入。" },
-        { title: "包内容", text: "npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。" },
+        { title: "包内容", text: "npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js、index.d.ts，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。" },
       ],
     },
 
@@ -258,7 +259,7 @@ export const docsContent = {
         },
         {
           title: "Install and import createDoodle",
-          text: "Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports:",
+          text: "Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):",
           code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// or local source / build output\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
@@ -292,7 +293,7 @@ export const docsContent = {
         { name: "pointCloudPointSize", def: "4", desc: "Base point radius for the point cloud (CSS px)." },
         { name: "pointCloudLodThreshold", def: "13", desc: "LOD threshold: coarsest level with cell × scale ≤ T." },
         { name: "pointCloudDensity", def: "true", desc: "Aggregated LOD points grow by count (4 × clamp(1 + 0.2·log2(count), 1, 2))." },
-        { name: "pointCloudDensityK / Max", def: "0.2 / 2", desc: "Growth factor K and maximum multiplier Max used by the density radius." },
+        { name: "pointCloudDensityK / pointCloudDensityMax", def: "0.2 / 2", desc: "Growth factor K and maximum multiplier Max used by the density radius." },
         { name: "pointCloudHitRadius", def: "10", desc: "Cloud hover / click hit radius (CSS px)." },
         { name: "pointCloudLod", def: "true", desc: "When false, starts in exact mode (auto can still be enabled at runtime)." },
         { name: "pointCloudBuildOptions", def: "—", desc: "Default build options forwarded to buildPointCloud." },
@@ -448,11 +449,12 @@ export const docsContent = {
 
     testing: {
       title: "Testing and verification",
-      lead: "A Node self-check for the point-cloud data layer is included for quick regression of the core data logic.",
+      lead: "A Node self-check for the point-cloud data layer and a strict TypeScript declaration check are included for quick regression of the core data logic and the public types.",
       codeTitle: "Reproduce locally",
-      code: "pnpm test\n# same as: node doodle/tests/point-cloud.test.mjs",
+      code: "pnpm test\n\n# or run individually\nnode doodle/tests/point-cloud.test.mjs\npnpm test:types",
       notes: [
         "point-cloud.test.mjs contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.",
+        "tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.",
         "No ready-made rendering or performance harness ships in the repository; after integration, verify with browser DevTools and getStats().",
       ],
     },
@@ -469,7 +471,7 @@ export const docsContent = {
         { title: "Annotation layer", text: "Committed shapes are stroke-only (no fill / text); exporting or JSON-serializing huge lists is slow; path / polygon edits rebuild the path buffer; hover at 10k+ shapes relies on RBush + Map." },
         { title: "Worker and bundling", text: "The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main bundle. Without module workers it falls back to the blocking main thread." },
         { title: "Browser-only", text: "Doodle depends on the DOM, Canvas and WebGL2; it does not run in Node.js or SSR. Import it on the browser side." },
-        { title: "Package contents", text: "The npm package includes doodle.js, doodle.min.js and point-cloud-worker.js plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included." },
+        { title: "Package contents", text: "The npm package includes doodle.js, doodle.min.js, point-cloud-worker.js and index.d.ts plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included." },
       ],
     },
 

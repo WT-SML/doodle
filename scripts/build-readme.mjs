@@ -83,7 +83,7 @@ function buildReadme(lang) {
   parts.push("")
   parts.push(`> ${L.contribution}`)
   parts.push("")
-  parts.push(`[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](${NPM_URL}) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)`)
+  parts.push(`[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](${NPM_URL}) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![types](https://img.shields.io/badge/types-TypeScript-3178c6.svg)](https://www.typescriptlang.org/)`)
   parts.push("")
   parts.push(L.links)
   parts.push("")
