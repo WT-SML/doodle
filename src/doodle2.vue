@@ -689,13 +689,10 @@ onBeforeUnmount(() => {
           <div class="d2-divider"></div>
           <div class="d2-grid d2-grid-2">
             <button class="d2-btn" @click="copyShapes">复制标注信息</button>
-            <button class="d2-btn danger-ghost" @click="clearShapes">清空</button>
+            <button class="d2-btn" @click="clearShapes">清空</button>
           </div>
           <div class="d2-toggle-row">
-            <div>
-              <div class="d2-toggle-title">只读模式</div>
-              <div class="d2-toggle-desc">开启后不可编辑或选中标注</div>
-            </div>
+            <div class="d2-toggle-title">只读模式</div>
             <button
               class="d2-toggle"
               :class="{ on: state.readonly }"
@@ -1060,10 +1057,6 @@ onBeforeUnmount(() => {
 .d2-btn.primary { background: linear-gradient(180deg, #2d7eaf, #215d86); border-color: #4a9bca; color: #f2fbff; font-weight: 600; }
 .d2-btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #358dbd, #246a97); border-color: #6ab4dd; }
 .d2-btn.ghost { background: transparent; }
-.d2-btn.danger { border-color: #5b3038; color: #ffb3bc; background: #21151a; }
-.d2-btn.danger:hover:not(:disabled) { border-color: #8e4753; background: #2b1a20; color: #ffd5da; }
-.d2-btn.danger-ghost { border-color: #4a2b33; color: #f5aab3; background: transparent; }
-.d2-btn.danger-ghost:hover:not(:disabled) { border-color: #8e4753; background: #21151a; color: #ffd5da; }
 .d2-btn.full { width: 100%; }
 .d2-cloud-opts {
   margin-top: 8px; padding: 8px; display: flex; flex-direction: column; gap: 7px;
@@ -1089,7 +1082,6 @@ onBeforeUnmount(() => {
   border: 1px solid #1d2b3c; background: #0c141e;
 }
 .d2-toggle-title { font-size: 12px; font-weight: 600; color: #d3e0ef; }
-.d2-toggle-desc { margin-top: 2px; font-size: 10px; line-height: 1.35; color: #6f8298; }
 .d2-toggle {
   position: relative; width: 38px; height: 22px; padding: 0; border-radius: 999px;
   flex-shrink: 0; cursor: pointer; appearance: none;
