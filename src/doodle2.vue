@@ -3,7 +3,23 @@ import { onMounted, onBeforeUnmount, reactive, ref, markRaw, computed, nextTick 
 import osd from "openseadragon"
 import _ from "lodash"
 import { NCheckbox, NColorPicker, NSlider, NSwitch, useMessage } from "naive-ui"
-import { Hand, Square, Pentagon, Circle, Ellipse, Spline, Lasso, Minus, ArrowUpRight, CircleDot, Palette } from "@lucide/vue"
+import {
+  Hand,
+  Square,
+  Pentagon,
+  Circle,
+  Ellipse,
+  Spline,
+  Lasso,
+  Minus,
+  ArrowUpRight,
+  CircleDot,
+  Palette,
+  FlipHorizontal2,
+  FlipVertical2,
+  RotateCw,
+  RotateCcw,
+} from "@lucide/vue"
 import { createDoodle } from "../doodle2/main.js"
 import { cssToWorld } from "../doodle2/camera.js"
 import { defaultOsdConf } from "./tools/default-osd-conf"
@@ -23,6 +39,9 @@ const fps = ref(0)
 const quickColorOpen = ref(false)
 const quickColorRef = ref(null)
 const customColorOpen = ref(false)
+const rotateOpen = ref(false)
+const rotateRef = ref(null)
+const rotateDialRef = ref(null)
 const baseUrl = import.meta.env.BASE_URL
 const toolDefs = [
   { key: "move", label: "移动", icon: Hand },
@@ -37,6 +56,7 @@ const toolDefs = [
   { key: "point", label: "点", icon: CircleDot, sep: true },
 ]
 const shapeTypeLabels = Object.fromEntries(toolDefs.map((t) => [t.key, t.label]))
+const dialTickAngles = Array.from({ length: 12 }, (_, i) => i * 30)
 
 const state = reactive({
   viewer: null,
@@ -70,6 +90,9 @@ const state = reactive({
   pointerInside: false,
   mouseWorld: { x: null, y: null },
   hoverShapeInfo: null,
+  flipH: false,
+  flipV: false,
+  rotationDeg: 0,
 })
 
 const cloudLoaded = computed(() => state.cloudCount > 0)
@@ -287,11 +310,13 @@ function onColorOutside(e) {
     const insidePicker = t instanceof Element && !!t.closest(".d2-color-picker-wrap, .n-color-picker-panel")
     if (!insidePicker) customColorOpen.value = false
   }
+  if (rotateOpen.value && rotateRef.value && !rotateRef.value.contains(t)) rotateOpen.value = false
 }
 function onColorKeydown(e) {
   if (e.key === "Escape") {
     quickColorOpen.value = false
     customColorOpen.value = false
+    rotateOpen.value = false
   }
 }
 function setReadonly(v) {
@@ -548,13 +573,68 @@ function setDensity(v) {
   state.doodle?.setPointCloudDensity(v)
 }
 
-function rotate(deg) {
-  const vp = state.viewer.viewport
-  vp.setRotation(vp.getRotation(true) + deg, true)
+function normalizeDeg(deg) {
+  let d = ((deg % 360) + 360) % 360
+  if (d > 180) d -= 360
+  return d
 }
-function mirror() {
-  const vp = state.viewer.viewport
-  vp.setFlip(!vp.getFlip())
+
+function syncViewTransform() {
+  const vp = state.viewer?.viewport
+  if (!vp) return
+  // OSD only has a horizontal flip; vertical mirror = horizontal flip + 180°.
+  const flip = state.flipH !== state.flipV
+  const rotation = state.rotationDeg + (state.flipV ? 180 : 0)
+  if (vp.getFlip() !== flip) vp.setFlip(flip)
+  vp.setRotation(rotation, true)
+}
+function toggleFlipH() {
+  state.flipH = !state.flipH
+  syncViewTransform()
+}
+function toggleFlipV() {
+  state.flipV = !state.flipV
+  syncViewTransform()
+}
+function setRotationDeg(deg) {
+  if (!Number.isFinite(deg)) return
+  state.rotationDeg = normalizeDeg(deg)
+  syncViewTransform()
+}
+function resetViewTransform() {
+  state.flipH = false
+  state.flipV = false
+  state.rotationDeg = 0
+  syncViewTransform()
+}
+
+let rotateDragging = false
+function updateRotationFromPointer(e) {
+  const el = rotateDialRef.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  const dx = e.clientX - (r.left + r.width / 2)
+  const dy = e.clientY - (r.top + r.height / 2)
+  if (Math.hypot(dx, dy) < 4) return
+  setRotationDeg((Math.atan2(dx, -dy) * 180) / Math.PI)
+}
+function onRotatePointerMove(e) {
+  if (rotateDragging) updateRotationFromPointer(e)
+}
+function endRotateDrag() {
+  rotateDragging = false
+  window.removeEventListener("pointermove", onRotatePointerMove)
+  window.removeEventListener("pointerup", endRotateDrag)
+  window.removeEventListener("pointercancel", endRotateDrag)
+}
+function beginRotateDrag(e) {
+  if (e.button != null && e.button !== 0) return
+  e.preventDefault()
+  rotateDragging = true
+  updateRotationFromPointer(e)
+  window.addEventListener("pointermove", onRotatePointerMove)
+  window.addEventListener("pointerup", endRotateDrag)
+  window.addEventListener("pointercancel", endRotateDrag)
 }
 function goHome() {
   state.viewer.viewport.goHome(true)
@@ -589,6 +669,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
+  endRotateDrag()
   document.removeEventListener("pointerdown", onColorOutside, true)
   document.removeEventListener("keydown", onColorKeydown)
   if (statTimer) clearTimeout(statTimer)
@@ -709,9 +790,6 @@ onBeforeUnmount(() => {
         <section class="d2-block">
           <div class="d2-label">视图 / 选择</div>
           <div class="d2-row d2-gap d2-wrap">
-            <button class="d2-btn" @click="rotate(-5)">↺ 5°</button>
-            <button class="d2-btn" @click="rotate(5)">↻ 5°</button>
-            <button class="d2-btn" @click="mirror">镜像</button>
             <button class="d2-btn" @click="goHome">回首页</button>
             <button class="d2-btn" @click="selectFirst">选中首个</button>
             <button class="d2-btn" @click="cancelSelect">取消选择</button>
@@ -798,6 +876,82 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+          <span class="d2-tool-sep" aria-hidden="true"></span>
+          <button
+            class="d2-tool"
+            :class="{ on: state.flipH }"
+            aria-label="水平镜像"
+            :aria-pressed="state.flipH"
+            data-tip="水平镜像"
+            @click="toggleFlipH"
+          >
+            <FlipHorizontal2 :size="18" :stroke-width="1.9" />
+          </button>
+          <button
+            class="d2-tool"
+            :class="{ on: state.flipV }"
+            aria-label="垂直镜像"
+            :aria-pressed="state.flipV"
+            data-tip="垂直镜像"
+            @click="toggleFlipV"
+          >
+            <FlipVertical2 :size="18" :stroke-width="1.9" />
+          </button>
+          <div ref="rotateRef" class="d2-rotate-wrap" :class="{ open: rotateOpen }">
+            <button
+              class="d2-tool"
+              :class="{ on: rotateOpen }"
+              aria-label="旋转"
+              :aria-expanded="rotateOpen"
+              aria-haspopup="dialog"
+              data-tip="旋转"
+              @click="rotateOpen = !rotateOpen"
+            >
+              <RotateCw :size="18" :stroke-width="1.9" />
+            </button>
+            <div v-if="rotateOpen" class="d2-rotate-pop" role="dialog" aria-label="旋转角度">
+              <div
+                ref="rotateDialRef"
+                class="d2-rotate-dial"
+                title="拖动旋转"
+                @pointerdown="beginRotateDrag"
+                @dblclick="resetViewTransform"
+              >
+                <svg viewBox="0 0 100 100" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="d2-dial-grad" x1="50" y1="12" x2="50" y2="90" gradientUnits="userSpaceOnUse">
+                      <stop stop-color="#58e6ff" />
+                      <stop offset="1" stop-color="#ff8aa8" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="50" cy="50" r="45" class="d2-dial-track" />
+                  <g class="d2-dial-ticks">
+                    <line
+                      v-for="a in dialTickAngles"
+                      :key="a"
+                      x1="50"
+                      y1="6"
+                      x2="50"
+                      :y2="a % 90 === 0 ? 13 : 10"
+                      :transform="`rotate(${a} 50 50)`"
+                    />
+                  </g>
+                  <g class="d2-dial-pointer" :transform="`rotate(${state.rotationDeg} 50 50)`">
+                    <line x1="50" y1="50" x2="50" y2="18" />
+                    <circle cx="50" cy="15" r="4.8" />
+                  </g>
+                  <circle cx="50" cy="50" r="3.2" class="d2-dial-hub" />
+                </svg>
+              </div>
+              <div class="d2-rotate-foot">
+                <span class="d2-rotate-readout">{{ Math.round(state.rotationDeg) }}°</span>
+                <button class="d2-rotate-reset" @click="resetViewTransform">复位</button>
+              </div>
+            </div>
+          </div>
+          <button class="d2-tool" aria-label="复位" data-tip="复位" @click="resetViewTransform">
+            <RotateCcw :size="18" :stroke-width="1.9" />
+          </button>
         </div>
         <div v-if="state.busy" class="d2-busy">
           <div class="d2-busy-card">
@@ -954,6 +1108,7 @@ onBeforeUnmount(() => {
   color: #071019; border-color: rgba(255, 255, 255, 0.28);
   box-shadow: 0 4px 16px rgba(88, 200, 255, 0.3);
 }
+.d2-tool.on { background: #1c3a53; color: #d9f1ff; border-color: #3d85b7; box-shadow: none; }
 .d2-tool:focus-visible { outline: 2px solid #6fd5ff; outline-offset: 2px; }
 .d2-tool::after,
 .d2-quick-color::after,
@@ -1012,6 +1167,33 @@ onBeforeUnmount(() => {
 .d2-color-picker :deep(.n-color-picker-trigger__fill) { left: 0; right: 0; top: 0; bottom: 0; border-radius: 50%; overflow: hidden; }
 .d2-color-picker :deep(.n-color-picker-checkboard) { display: none; }
 .d2-color-picker :deep(.n-color-picker-trigger__fill > div:not(.n-color-picker-trigger__value)) { border-radius: 50%; }
+.d2-rotate-wrap { position: relative; display: flex; }
+.d2-rotate-wrap.open .d2-tool::after { opacity: 0; }
+.d2-rotate-pop {
+  position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%);
+  width: 156px; padding: 10px 12px 10px;
+  border-radius: 14px; background: rgba(11, 17, 26, 0.97);
+  border: 1px solid #2a3b50; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+  z-index: 30;
+}
+.d2-rotate-dial {
+  width: 124px; height: 124px; margin: 0 auto;
+  cursor: grab; touch-action: none; user-select: none;
+}
+.d2-rotate-dial:active { cursor: grabbing; }
+.d2-rotate-dial svg { display: block; width: 100%; height: 100%; }
+.d2-dial-track { fill: rgba(18, 28, 44, 0.9); stroke: #2c3f55; stroke-width: 1.2; }
+.d2-dial-ticks line { stroke: #4e647c; stroke-width: 1.6; stroke-linecap: round; }
+.d2-dial-pointer line { stroke: url(#d2-dial-grad); stroke-width: 2.4; stroke-linecap: round; }
+.d2-dial-pointer circle { fill: url(#d2-dial-grad); stroke: #0b111a; stroke-width: 1.2; }
+.d2-dial-hub { fill: #dbe3ef; }
+.d2-rotate-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; padding: 0 2px; }
+.d2-rotate-readout { font-size: 13px; font-weight: 600; color: #cfe0f3; font-variant-numeric: tabular-nums; }
+.d2-rotate-reset {
+  padding: 3px 11px; border-radius: 7px; font-size: 11px; cursor: pointer;
+  border: 1px solid #2a4058; background: #152232; color: #cfe0f3;
+}
+.d2-rotate-reset:hover { border-color: #45617e; color: #fff; }
 .d2-busy {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
   background: rgba(6, 10, 15, 0.55); z-index: 30; font-size: 13px; color: #d8e9ff;
