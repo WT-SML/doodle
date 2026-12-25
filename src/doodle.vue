@@ -446,6 +446,14 @@ function onColorOutside(e: PointerEvent): void {
   }
   if (rotateOpen.value && rotateRef.value && !rotateRef.value.contains(t)) rotateOpen.value = false
 }
+function onCustomColorClick(e: MouseEvent): void {
+  if (!customColorOpen.value) return
+  /* NColorPicker requests show=true on every trigger click; intercept the
+     second click during capture so its trigger toggles the popup closed. */
+  e.preventDefault()
+  e.stopPropagation()
+  customColorOpen.value = false
+}
 function onColorKeydown(e: KeyboardEvent): void {
   if (e.key === "Escape") {
     quickColorOpen.value = false
@@ -952,13 +960,14 @@ onBeforeUnmount(() => {
             </button>
           </template>
           <span class="d2-tool-sep" aria-hidden="true"></span>
-          <div class="d2-tool-colors" :class="{ 'quick-open': quickColorOpen }" role="group" :aria-label="t('colors.group')">
-            <span class="d2-color-picker-wrap" :data-tip="t('colors.custom')">
+          <div class="d2-tool-colors" :class="{ 'quick-open': quickColorOpen, 'custom-open': customColorOpen }" role="group" :aria-label="t('colors.group')">
+            <span class="d2-color-picker-wrap" :data-tip="t('colors.custom')" @click.capture="onCustomColorClick">
               <n-color-picker
                 class="d2-color-picker"
                 :modes="['hex']"
                 :show-alpha="false"
                 size="small"
+                placement="top"
                 :value="state.brushColor"
                 v-model:show="customColorOpen"
                 @update:value="setBrushColor"
@@ -1297,6 +1306,8 @@ onBeforeUnmount(() => {
 .d2-quick-option.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.16); }
 .d2-color-picker-wrap { position: relative; display: inline-flex; }
 .d2-tool-colors.quick-open .d2-color-picker-wrap::after { opacity: 0; }
+.d2-tool-colors.custom-open .d2-color-picker-wrap::after,
+.d2-tool-colors.custom-open .d2-quick-color::after { opacity: 0; }
 .d2-color-picker { width: 18px; height: 18px; flex-shrink: 0; }
 .d2-color-picker :deep(.n-color-picker-trigger) {
   border-radius: 50%; border: none; background: transparent;
