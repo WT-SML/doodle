@@ -1,6 +1,10 @@
-<script setup>
+<script setup lang="ts">
 import SiteHeader from "./SiteHeader.vue"
 import { uiState } from "../ui-state"
+
+defineSlots<{
+  default?: () => unknown
+}>()
 
 const year = new Date().getFullYear()
 </script>

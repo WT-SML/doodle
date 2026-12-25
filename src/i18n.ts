@@ -237,11 +237,15 @@ export const messages = {
   },
 }
 
-export function translate(lang, key, params) {
+export type Lang = keyof typeof messages
+export type MessageKey = keyof typeof messages.zh
+export type MessageParams = Record<string, string | number>
+
+export function translate(lang: Lang, key: MessageKey, params?: MessageParams): string {
   const table = messages[lang] || messages.zh
   let text = table[key] ?? messages.zh[key] ?? key
   if (params) {
-    text = text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match))
+    text = text.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match))
   }
   return text
 }

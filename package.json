@@ -33,12 +33,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/write-route-pages.mjs && node scripts/build-readme.mjs",
-    "build:readme": "node scripts/build-readme.mjs",
+    "build": "vite build && node scripts/write-route-pages.ts && node scripts/build-readme.ts",
+    "build:readme": "node scripts/build-readme.ts",
     "preview": "vite preview",
-    "build-lib": "rollup -c",
-    "test": "node doodle/tests/point-cloud.test.mjs && tsc -p tsconfig.types.json",
-    "test:types": "tsc -p tsconfig.types.json"
+    "build-lib": "tsc -p tsconfig.lib.json && rollup -c",
+    "test": "node doodle/tests/point-cloud.test.ts && tsc -p tsconfig.types.json",
+    "test:types": "tsc -p tsconfig.types.json",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@lucide/vue": "^1.96.0",
@@ -56,12 +57,18 @@
     "@rollup/plugin-commonjs": "^28.0.2",
     "@rollup/plugin-node-resolve": "^16.0.0",
     "@rollup/plugin-terser": "^0.4.4",
+    "@types/geometric": "^3.0.9",
+    "@types/lodash": "^4.17.28",
+    "@types/node": "^26.6.12",
+    "@types/openseadragon": "^6.0.0",
+    "@types/rbush": "^4.0.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "naive-ui": "^2.41.0",
     "rollup": "^4.34.8",
     "sass": "^1.84.0",
-    "typescript": "^7.1.2",
+    "typescript": "^5.9.3",
     "unocss": "^65.4.2",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "vue-tsc": "^3.4.4"
   }
 }

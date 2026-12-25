@@ -3,7 +3,7 @@
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
-import { docsContent } from "../src/content/docs.js"
+import { docsContent } from "../src/content/docs.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const NPM_URL = "https://www.npmjs.com/package/@wtsml/doodle"

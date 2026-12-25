@@ -33,7 +33,41 @@
 //   * line / arrow_line: cap applies to the shaft/wing ends; join applies to
 //     the arrow-head tip (v1 draws the head as a 3-point polyline).
 
-import { colorToRgba } from "./color.js"
+import { colorToRgba } from "./color.ts"
+import type { DoodleShape } from "./types.ts"
+
+export type StrokeJoin = "miter" | "bevel" | "round"
+export type StrokeCap = "butt" | "round"
+
+export interface StrokeStyle {
+  join: StrokeJoin
+  cap: StrokeCap
+  miterLimit: number
+}
+
+export type StrokeStyleInput = Partial<StrokeStyle>
+
+/** Camera-affine shape accepted by the camera helpers below. */
+export interface AffineCamera {
+  m00: number
+  m01: number
+  m10: number
+  m11: number
+  tx: number
+  ty: number
+  i00?: number
+  i01?: number
+  i10?: number
+  i11?: number
+  det?: number
+  singular?: boolean
+  sx?: number
+  sy?: number
+  scale?: number
+  rotation?: number
+  flipped?: boolean
+  [key: string]: any
+}
 
 /** Shader kind ids (circle is rendered by the ellipse SDF with rx == ry). */
 export const KIND = Object.freeze({
@@ -79,26 +113,26 @@ export const AA_PAD = 0.75
 
 export const DEFAULT_COLOR = "#FF0000"
 
-export const DEFAULT_STROKE_STYLE = Object.freeze({ join: "miter", cap: "butt", miterLimit: 10 })
-export const STROKE_JOINS = Object.freeze(["miter", "bevel", "round"])
-export const STROKE_CAPS = Object.freeze(["butt", "round"])
+export const DEFAULT_STROKE_STYLE: StrokeStyle = Object.freeze({ join: "miter", cap: "butt", miterLimit: 10 })
+export const STROKE_JOINS: readonly StrokeJoin[] = Object.freeze(["miter", "bevel", "round"])
+export const STROKE_CAPS: readonly StrokeCap[] = Object.freeze(["butt", "round"])
 
-export function keyOf(id) {
+export function keyOf(id: unknown): string {
   // String() tolerates numeric ids / numeric strings coming from different 2.0
   // call sites (v1 used uuid strings, 2.0 uses numbers).  Pathological datasets
   // that contain both id 1 and id "1" at once are not supported.
   return String(id)
 }
 
-export function isPrimitiveType(type) {
+export function isPrimitiveType(type: unknown): boolean {
   return type === "rect" || type === "circle" || type === "ellipse" || type === "line" || type === "arrow_line" || type === "point"
 }
 
-export function isPathType(type) {
+export function isPathType(type: unknown): boolean {
   return type === "polygon" || type === "closed_path" || type === "path"
 }
 
-export function isPathClosed(type) {
+export function isPathClosed(type: unknown): boolean {
   return type === "polygon" || type === "closed_path"
 }
 
@@ -111,11 +145,11 @@ function finite(v) {
  * are ignored (base value kept).  miterLimit is clamped to >= 1 (same as the
  * Canvas2D overlay); NaN / non-numeric values are ignored.
  */
-export function normalizeStrokeStyle(input, base = DEFAULT_STROKE_STYLE) {
-  const out = { join: base.join, cap: base.cap, miterLimit: base.miterLimit }
+export function normalizeStrokeStyle(input: StrokeStyleInput | null | undefined, base: StrokeStyle = DEFAULT_STROKE_STYLE): StrokeStyle {
+  const out: StrokeStyle = { join: base.join, cap: base.cap, miterLimit: base.miterLimit }
   if (input && typeof input === "object") {
-    if (STROKE_JOINS.includes(input.join)) out.join = input.join
-    if (STROKE_CAPS.includes(input.cap)) out.cap = input.cap
+    if (typeof input.join === "string" && STROKE_JOINS.includes(input.join as StrokeJoin)) out.join = input.join as StrokeJoin
+    if (typeof input.cap === "string" && STROKE_CAPS.includes(input.cap as StrokeCap)) out.cap = input.cap as StrokeCap
     if (input.miterLimit !== undefined) {
       const v = Number(input.miterLimit)
       if (Number.isFinite(v)) out.miterLimit = Math.max(1, v)
@@ -124,7 +158,7 @@ export function normalizeStrokeStyle(input, base = DEFAULT_STROKE_STYLE) {
   return out
 }
 
-export function styleEquals(a, b) {
+export function styleEquals(a: StrokeStyle, b: StrokeStyle): boolean {
   return a.join === b.join && a.cap === b.cap && a.miterLimit === b.miterLimit
 }
 
@@ -133,7 +167,10 @@ export function styleEquals(a, b) {
  * Returns null when the shape is not a valid primitive (bad type/pos).
  * `hidden` is written into aux[1] (the vertex shader collapses hidden quads).
  */
-export function shapeToPrimitive(shape, { hidden = false, defaultColor = DEFAULT_COLOR } = {}) {
+export function shapeToPrimitive(
+  shape: DoodleShape | null | undefined,
+  { hidden = false, defaultColor = DEFAULT_COLOR }: { hidden?: boolean; defaultColor?: string } = {},
+): { kind: number; pos: number[]; color: number[] } | null {
   if (!shape || !isPrimitiveType(shape.type)) return null
   const pos = shape.pos
   if (!pos || typeof pos.length !== "number") return null
@@ -142,7 +179,7 @@ export function shapeToPrimitive(shape, { hidden = false, defaultColor = DEFAULT
   let b = 0
   let c = 0
   let d = 0
-  let kind = KIND.point
+  let kind: number = KIND.point
 
   if (type === "rect") {
     if (pos.length < 4) return null
@@ -211,7 +248,9 @@ export function shapeToPrimitive(shape, { hidden = false, defaultColor = DEFAULT
  * updateShape to apply edits).  Returns null when pos is missing/invalid.
  * n < 2 is allowed: the shape is tracked but contributes no edges.
  */
-export function extractPath(shape) {
+export function extractPath(
+  shape: DoodleShape | null | undefined,
+): { pts: Float32Array; n: number; closed: boolean; edgeCount: number; bbox: number[] | null } | null {
   if (!shape || !isPathType(shape.type)) return null
   const pos = shape.pos
   if (!pos || typeof pos.length !== "number") return null
@@ -240,7 +279,7 @@ export function extractPath(shape) {
 }
 
 /** Logical edge count (n for closed shapes, n-1 for open paths). */
-export function pathEdgeCount(type, n) {
+export function pathEdgeCount(type: string, n: number): number {
   if (!isPathType(type) || n < 2) return 0
   return isPathClosed(type) ? n : n - 1
 }
@@ -249,7 +288,7 @@ export function pathEdgeCount(type, n) {
  * Upper bound on GPU path instances emitted for one shape under a stroke style
  * (straight joins are skipped during build, so the actual count can be lower).
  */
-export function pathInstanceCount(n, closed, style = DEFAULT_STROKE_STYLE) {
+export function pathInstanceCount(n: number, closed: boolean, style: StrokeStyle = DEFAULT_STROKE_STYLE): number {
   if (n < 2) return 0
   if (style.join === "round" && style.cap === "round") return closed ? n : n - 1
   let c = closed ? n : n - 1 // edge rectangles
@@ -263,7 +302,16 @@ export function pathInstanceCount(n, closed, style = DEFAULT_STROKE_STYLE) {
  * `out` = { pos: Float32Array, next: Float32Array, info: Uint8Array, color: Uint8Array }
  * `offset` is the starting instance index.  Returns the number of instances written.
  */
-export function writePathShape(pts, n, closed, rgba, style, hidden, out, offset) {
+export function writePathShape(
+  pts: ArrayLike<number>,
+  n: number,
+  closed: boolean,
+  rgba: ArrayLike<number>,
+  style: StrokeStyle,
+  hidden: any,
+  out: { pos: Float32Array; next: Float32Array; info: Uint8Array; color: Uint8Array },
+  offset: number,
+): number {
   if (n < 2) return 0
   const join = style.join
   const cap = style.cap
@@ -356,7 +404,7 @@ export function writePathShape(pts, n, closed, rgba, style, hidden, out, offset)
  * units).  Returns a new point array; straight / hairpin vertices are kept.
  * `closed` rounds every vertex including the wrap-around vertex.
  */
-export function roundPathCorners(pts, n, closed, radius) {
+export function roundPathCorners(pts: ArrayLike<number>, n: number, closed: boolean, radius: number): { pts: ArrayLike<number>; n: number } {
   if (!(radius > 1e-6) || n < 3) return { pts, n }
   const out = []
   const corners = new Array(n)
@@ -454,7 +502,7 @@ function num(v, d) {
  * `i00..i11` are the rows of the inverse 2x2 (screen delta -> world delta);
  * `det` is the determinant; `singular` marks a non-invertible camera.
  */
-export function readCamera(cam) {
+export function readCamera(cam?: Partial<AffineCamera> | null) {
   const c = cam || {}
   const m00 = num(c.m00, 1)
   const m01 = num(c.m01, 0)
@@ -479,11 +527,11 @@ export function readCamera(cam) {
   return { m00, m01, m10, m11, tx, ty, det, singular, i00, i01, i10, i11, sx, sy }
 }
 
-export function worldToCss(cam, x, y) {
+export function worldToCss(cam: AffineCamera, x: number, y: number): { x: number; y: number } {
   return { x: cam.m00 * x + cam.m01 * y + cam.tx, y: cam.m10 * x + cam.m11 * y + cam.ty }
 }
 
-export function cssToWorld(cam, x, y) {
+export function cssToWorld(cam: AffineCamera, x: number, y: number): { x: number; y: number } {
   const det = cam.m00 * cam.m11 - cam.m01 * cam.m10
   if (!det) return { x: 0, y: 0 }
   const dx = x - cam.tx
@@ -501,7 +549,7 @@ export function cssToWorld(cam, x, y) {
  * screen-space margin maps to a conservative world margin in every direction).
  * Returns [minX,minY,maxX,maxY] or null when the camera is singular.
  */
-export function worldViewBounds(cam, cssW, cssH, marginCss = 0) {
+export function worldViewBounds(cam: AffineCamera, cssW: number, cssH: number, marginCss: number = 0): [number, number, number, number] | null {
   const det = cam.m00 * cam.m11 - cam.m01 * cam.m10
   if (!det || Math.abs(det) < 1e-12) return null
   const corners = [
@@ -536,6 +584,6 @@ export function worldViewBounds(cam, cssW, cssH, marginCss = 0) {
 }
 
 /** Does the world AABB `bbox` intersect `bounds` (both [minX,minY,maxX,maxY])? */
-export function boundsIntersect(bbox, bounds) {
+export function boundsIntersect(bbox: ArrayLike<number>, bounds: ArrayLike<number>): boolean {
   return !(bbox[2] < bounds[0] || bbox[0] > bounds[2] || bbox[3] < bounds[1] || bbox[1] > bounds[3])
 }

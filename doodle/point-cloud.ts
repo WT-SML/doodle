@@ -34,17 +34,72 @@
 // facade) are used only to extend the world bounds to the image rectangle; LOD
 // cells always adapt to the resulting span.
 
-import { colorToRgba, packRgba, unpackRgba } from "./color.js"
+import { colorToRgba, packRgba, unpackRgba } from "./color.ts"
 
 export const POINT_CLOUD_VERSION = 2
 export const DEFAULT_COLOR = "#ff5d6c"
 export const MAX_PALETTE = 64
 
+export interface PointCloudProgress {
+  phase: string
+  fraction: number
+  [key: string]: any
+}
+
+export interface PointCloudBuildOptions {
+  width?: number
+  height?: number
+  bounds?: any
+  color?: any
+  colors?: any
+  maxPalette?: number
+  lodLevels?: number
+  lodDivisions?: number
+  lodGrowth?: number
+  lodJitter?: number
+  tileDivisions?: number
+  hitDivisions?: number
+  lodCells?: number[]
+  onProgress?: (event: PointCloudProgress) => void
+  [key: string]: any
+}
+
+export interface PointCloudFilterOptions {
+  onProgress?: (event: PointCloudProgress) => void
+  [key: string]: any
+}
+
+export interface PointCloudQueryOptions {
+  categories?: any
+  worldRect?: any
+  where?: (point: any) => boolean
+  limit?: number
+  offset?: number
+  [key: string]: any
+}
+
+export interface PointCloudColorStat {
+  color: number
+  rgba: number[]
+  hex: string
+  count: number
+  other?: boolean
+}
+
+interface PointCloudTimings {
+  colorsMs: number
+  tileSortMs?: number
+  hitMs?: number
+  lodMs?: number
+  totalMs?: number
+  lodPerLevel: Array<{ cell: number; ms: number; count: number; chunks: number }>
+}
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
 
 /** Deterministic integer hash → [0,1); stable LOD jitter / tie-breaking. */
-export function hash01(i, salt = 0) {
+export function hash01(i: number, salt: number = 0): number {
   let h = Math.imul((i ^ salt) >>> 0, 0x9e3779b1)
   h ^= h >>> 15
   h = Math.imul(h, 0x85ebca6b)
@@ -54,7 +109,7 @@ export function hash01(i, salt = 0) {
   return (h >>> 0) / 4294967296
 }
 
-export function rgbaToHex(r, g, b, a = 255) {
+export function rgbaToHex(r: number, g: number, b: number, a: number = 255): string {
   const h = (v) => (v < 16 ? "0" : "") + (v & 255).toString(16)
   return a >= 255 ? `#${h(r)}${h(g)}${h(b)}` : `#${h(r)}${h(g)}${h(b)}${h(a)}`
 }
@@ -87,10 +142,11 @@ function readPositions(input, opts) {
   let arr
   if (raw instanceof Float32Array) arr = raw
   else if (ArrayBuffer.isView(raw)) {
-    if (raw.length % 2 !== 0) throw new TypeError("buildPointCloud: positions length must be even (x,y pairs)")
-    arr = new Float32Array(raw.length)
-    for (let i = 0; i < raw.length; i++) {
-      const v = raw[i]
+    const view = raw as unknown as { length: number; [index: number]: number }
+    if (view.length % 2 !== 0) throw new TypeError("buildPointCloud: positions length must be even (x,y pairs)")
+    arr = new Float32Array(view.length)
+    for (let i = 0; i < view.length; i++) {
+      const v = view[i]
       if (!Number.isFinite(v)) throw new TypeError(`buildPointCloud: non-finite position at ${i}`)
       arr[i] = v
     }
@@ -301,7 +357,7 @@ function buildPalette(counts, n, maxPalette) {
   const binRgba = new Array(bins)
   for (let i = 0; i < use; i++) binRgba[i] = palette[i].rgba
   if (otherEntry) binRgba[use] = unpackRgba(otherColor)
-  const colorStats = palette.map((p) => ({ color: p.color, rgba: p.rgba, hex: p.hex, count: p.count }))
+  const colorStats: PointCloudColorStat[] = palette.map((p) => ({ color: p.color, rgba: p.rgba, hex: p.hex, count: p.count }))
   if (otherEntry) {
     const rgba = unpackRgba(otherColor)
     colorStats.push({ color: otherColor, rgba, hex: rgbaToHex(rgba[0], rgba[1], rgba[2], rgba[3]), count: otherCount, other: true })
@@ -335,7 +391,7 @@ function tileLayout(bounds, span, opts) {
  * `originSrc` (optional) maps selected-array index -> original source index; used by
  * filterPointCloud so a subset keeps the input index of the base point.
  */
-function tileSort(rawPos, rawColors, rawCats, n, bounds, layout, originSrc) {
+function tileSort(rawPos, rawColors, rawCats, n, bounds, layout, originSrc = null) {
   const { tileSize, tilesX, tilesY, tileCount } = layout
   const { minX, minY } = bounds
   const tileOf = new Uint16Array(n)
@@ -564,10 +620,10 @@ function aggregateLevel(exact, cats, n, bounds, layout, cell, opts, pal) {
  *   seed                 - reserved (jitter is hash-based / deterministic)
  * @returns {object} dataset
  */
-export function buildPointCloud(input, opts = {}) {
+export function buildPointCloud(input: any, opts: PointCloudBuildOptions = {}) {
   const tStart = now()
   const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null
-  const report = (phase, fraction, extra) => {
+  const report = (phase: string, fraction: number, extra: Record<string, any> = {}) => {
     if (!onProgress) return
     try { onProgress({ phase, fraction: clamp(fraction, 0, 1), ...extra }) } catch { /* a UI callback must not break the build */ }
   }
@@ -591,7 +647,7 @@ export function buildPointCloud(input, opts = {}) {
   let exact
   let hit
   let lod = []
-  const timings = { colorsMs: tColors - tBounds, lodPerLevel: [] }
+  const timings: PointCloudTimings = { colorsMs: tColors - tBounds, lodPerLevel: [] }
   let tTile = tColors
 
   if (n === 0) {
@@ -630,7 +686,7 @@ export function buildPointCloud(input, opts = {}) {
     const finest = opts.lodDivisions ? span / Math.max(1, Number(opts.lodDivisions)) : span / 512
     const growth = opts.lodGrowth ? Number(opts.lodGrowth) : 2
     const levels = clamp(Math.floor(opts.lodLevels ?? 7), 1, 12)
-    let cells
+    let cells: number[]
     if (Array.isArray(opts.lodCells) && opts.lodCells.length) {
       cells = opts.lodCells.map(Number).filter((c) => Number.isFinite(c) && c > 0)
     } else {
@@ -655,7 +711,7 @@ export function buildPointCloud(input, opts = {}) {
   timings.totalMs = now() - tStart
 
   let bytes = 0
-  const byteParts = {}
+  const byteParts: Record<string, number> = {}
   const addBytes = (name, v) => { const b = v.byteLength || 0; byteParts[name] = (byteParts[name] || 0) + b; bytes += b }
   addBytes("exactPos", exact.pos)
   addBytes("exactColors", exact.colors)
@@ -720,7 +776,7 @@ export function buildPointCloud(input, opts = {}) {
  * `sourceIndex` is the original input index; `color` is a '#rrggbb[aa]' string and
  * `colorInt` is packed 0xAARRGGBB. Returns null if nothing is within the radius.
  */
-export function pickPoint(dataset, wx, wy, radiusWorld) {
+export function pickPoint(dataset: any, wx: number, wy: number, radiusWorld: number): any {
   if (!dataset || !dataset.hit || !(dataset.n > 0)) return null
   const t0 = now()
   const { hit, exact, bounds } = dataset
@@ -809,7 +865,23 @@ function cachedHex(cache, r, g, b, a) {
  * only formatted when the callback actually reads them. Do not retain the object.
  */
 class QueryPointInfo {
-  constructor(hexCache) {
+  declare index: number
+  declare sourceIndex: number
+  declare x: number
+  declare y: number
+  declare category: number
+  declare cat: number
+  declare r: number
+  declare g: number
+  declare b: number
+  declare a: number
+  declare colorInt: number
+  declare categoryColor: string
+  declare categoryKey: number
+  declare _hexCache: Map<number, string> | null
+  declare _rgba: [number, number, number, number]
+
+  constructor(hexCache?: Map<number, string> | null) {
     this.index = 0
     this.sourceIndex = 0
     this.x = 0
@@ -883,7 +955,7 @@ function getExactCats(dataset) {
  *   key      packed 0xAARRGGBB colour key (same value as colorInt)
  *   other    true only for the synthetic top-K overflow bucket
  */
-function buildCategoryList(dataset, counts) {
+function buildCategoryList(dataset, counts = null) {
   if (!dataset || !Array.isArray(dataset.palette) || !dataset.palette.length) return []
   const { palette, hasOther } = binsInfo(dataset)
   const cs = dataset.colorStats || []
@@ -920,7 +992,7 @@ function buildCategoryList(dataset, counts) {
  * datasets keep the parent bin index space, so excluded categories are still listed
  * with count 0. counts always sum to dataset.n.
  */
-export function getPointCloudCategories(dataset) {
+export function getPointCloudCategories(dataset: any): any[] {
   return buildCategoryList(dataset)
 }
 
@@ -995,11 +1067,11 @@ function layoutFromDataset(dataset) {
  *   * opts.onProgress({phase,fraction}) phases: filterSelect, filterSort, filterHit,
  *     filterLod, filterDone; fraction monotonic 0..1.
  */
-export function filterPointCloud(dataset, categories, opts = {}) {
+export function filterPointCloud(dataset: any, categories: any, opts: PointCloudFilterOptions = {}) {
   if (!dataset || !dataset.exact) throw new TypeError("filterPointCloud: dataset required")
   const tStart = now()
   const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null
-  const report = (phase, fraction, extra) => {
+  const report = (phase: string, fraction: number, extra: Record<string, any> = {}) => {
     if (!onProgress) return
     try { onProgress({ phase, fraction: clamp(fraction, 0, 1), ...extra }) } catch { /* ignore UI errors */ }
   }
@@ -1097,7 +1169,7 @@ export function filterPointCloud(dataset, categories, opts = {}) {
   }
 
   let bytes = 0
-  const byteParts = {}
+  const byteParts: Record<string, number> = {}
   const addBytes = (name, v) => { const b = v.byteLength || 0; byteParts[name] = (byteParts[name] || 0) + b; bytes += b }
   addBytes("exactPos", exact.pos)
   addBytes("exactColors", exact.colors)
@@ -1166,7 +1238,7 @@ export function filterPointCloud(dataset, categories, opts = {}) {
  *   `worldRect`: {minX,minY,maxX,maxY} | {x,y,width,height} | [minX,minY,maxX,maxY].
  *   `where` runs after the cheap category/worldRect filters.
  */
-export function queryPointCloud(dataset, options = {}) {
+export function queryPointCloud(dataset: any, options: PointCloudQueryOptions = {}) {
   const t0 = now()
   const infoBins = binsInfo(dataset)
   const palette = infoBins.palette

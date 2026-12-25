@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import {
   buildPointCloud, pickPoint, rgbaToHex, POINT_CLOUD_VERSION, MAX_PALETTE,
   getPointCloudCategories, filterPointCloud, queryPointCloud,
-} from "../point-cloud.js"
+} from "../point-cloud.ts"
 
 let passed = 0
 let failed = 0
@@ -331,7 +331,8 @@ test("colour input formats: Uint8 RGBA, Uint8 RGB, Uint32 0xRRGGBB, hex[], singl
   assert.deepEqual([...setRGB].sort(), [...setHex].sort())
 
   // single colour inputs
-  for (const [label, color] of [["hex", "#123456"], ["number", 0x123456], ["array", [18, 52, 86, 255]]]) {
+  const singleColorInputs: Array<[string, any]> = [["hex", "#123456"], ["number", 0x123456], ["array", [18, 52, 86, 255]]]
+  for (const [label, color] of singleColorInputs) {
     const ds = buildPointCloud({ positions, colors: color })
     assert.equal(ds.uniqueColors, 1, label)
     assert.equal(ds.palette.length, 1)
@@ -822,7 +823,12 @@ test("filterPointCloud: subset counts, colours, sourceIndex remap, grid preserve
     assert.equal(fList[c].key, base.paletteKeys[c] >>> 0)
   }
   assert.equal(fList.reduce((s, c) => s + c.count, 0), wantN)
-  assert.equal(f.bytes.total, Object.entries(f.bytes).filter(([k]) => k !== "total").reduce((s, [, v]) => s + v, 0))
+  assert.equal(
+    f.bytes.total,
+    Object.entries(f.bytes as Record<string, number>)
+      .filter(([k]) => k !== "total")
+      .reduce((s, [, v]) => s + v, 0),
+  )
 
   // null / undefined / categories covering ALL POINTS -> same dataset object
   assert.equal(filterPointCloud(base, null), base)

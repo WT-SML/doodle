@@ -1,25 +1,35 @@
-<script setup>
+<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue"
 import { Sun, Moon, Globe, ChevronDown, Check } from "@lucide/vue"
-import { GITHUB_URL, routeHref, setLang, t, toggleTheme, uiState } from "../ui-state"
+import {
+  GITHUB_URL,
+  routeHref,
+  setLang,
+  t,
+  toggleTheme,
+  uiState,
+  type Lang,
+  type MessageKey,
+  type Page,
+} from "../ui-state"
 
 const baseUrl = import.meta.env.BASE_URL
 const langOpen = ref(false)
-const langRef = ref(null)
-const navItems = [
+const langRef = ref<HTMLElement | null>(null)
+const navItems: { key: Page; labelKey: MessageKey }[] = [
   { key: "home", labelKey: "nav.home" },
   { key: "docs", labelKey: "nav.docs" },
   { key: "changelog", labelKey: "nav.changelog" },
 ]
 
-function pickLang(lang) {
+function pickLang(lang: Lang): void {
   setLang(lang)
   langOpen.value = false
 }
-function onDocPointerDown(e) {
-  if (langOpen.value && langRef.value && !langRef.value.contains(e.target)) langOpen.value = false
+function onDocPointerDown(e: PointerEvent): void {
+  if (langOpen.value && langRef.value && !langRef.value.contains(e.target as Node | null)) langOpen.value = false
 }
-function onDocKeydown(e) {
+function onDocKeydown(e: KeyboardEvent): void {
   if (e.key === "Escape") langOpen.value = false
 }
 

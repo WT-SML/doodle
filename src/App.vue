@@ -1,10 +1,10 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch } from "vue"
 import Doodle from "~/doodle.vue"
 import DocsPage from "~/pages/DocsPage.vue"
 import ChangelogPage from "~/pages/ChangelogPage.vue"
 import { NConfigProvider, NMessageProvider, darkTheme, zhCN, enUS, dateZhCN, dateEnUS } from "naive-ui"
-import { pageFromPath, routeHref, syncPageFromLocation, t, uiState } from "./ui-state"
+import { pageFromPath, routeHref, syncPageFromLocation, t, uiState, type Page } from "./ui-state"
 
 const naiveTheme = computed(() => (uiState.theme === "dark" ? darkTheme : null))
 const naiveLocale = computed(() => (uiState.lang === "en" ? enUS : zhCN))
@@ -15,7 +15,7 @@ const pageTitle = computed(() => {
   return "Doodle"
 })
 
-function normalizeLocation() {
+function normalizeLocation(): void {
   const url = new URL(window.location.href)
   let changed = false
   if (url.searchParams.has("legacy")) {
@@ -25,7 +25,7 @@ function normalizeLocation() {
   if (url.hash) {
     const raw = url.hash.replace(/^#\/?/, "").split("?")[0]
     if (raw === "" || raw === "docs" || raw === "changelog") {
-      const page = raw === "docs" || raw === "changelog" ? raw : "home"
+      const page: Page = raw === "docs" || raw === "changelog" ? raw : "home"
       url.pathname = routeHref(page)
       url.hash = ""
       changed = true
@@ -34,9 +34,9 @@ function normalizeLocation() {
   if (changed) window.history.replaceState(null, "", url.pathname + url.search)
 }
 
-function onDocumentClick(e) {
+function onDocumentClick(e: MouseEvent): void {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-  const anchor = e.target instanceof Element ? e.target.closest("a[href]") : null
+  const anchor = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null
   if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return
   const url = new URL(anchor.href, window.location.href)
   if (url.origin !== window.location.origin) return
@@ -50,11 +50,11 @@ function onDocumentClick(e) {
   window.scrollTo(0, 0)
 }
 
-function onPopState() {
+function onPopState(): void {
   syncPageFromLocation()
 }
 
-watch(pageTitle, (title) => {
+watch(pageTitle, (title: string) => {
   document.title = title
 }, { immediate: true })
 watch(() => uiState.page, () => {

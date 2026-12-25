@@ -18,8 +18,9 @@
 //   overlay.render({ camera, tempShape, hoverShape, anchors, hoverAnchor,
 //                    strokeWidth, pointRadius, anchorRadius, cloudHover, cssW, cssH })
 //   overlay.destroy()
-import { colorToRgba } from "./color.js"
-import { roundPathCorners } from "./shape-utils.js"
+import { colorToRgba } from "./color.ts"
+import { roundPathCorners } from "./shape-utils.ts"
+import type { DoodleShape } from "./types.ts"
 
 const DEFAULTS = {
   strokeWidth: 2,
@@ -29,6 +30,40 @@ const DEFAULTS = {
   brushColor: "#FF0000",
   zIndex: 3,
   container: null,
+}
+
+export interface EditOverlayOptions {
+  strokeWidth?: number
+  pointRadius?: number
+  anchorRadius?: number
+  defaultColor?: string
+  brushColor?: string
+  zIndex?: number
+  container?: any
+  [key: string]: any
+}
+
+export interface EditOverlayRenderArgs {
+  camera?: any
+  tempShape?: any
+  hoverShape?: any
+  anchors?: any[] | null
+  hoverAnchor?: any
+  strokeWidth?: number
+  pointRadius?: number
+  anchorRadius?: number
+  cloudHover?: any
+  cloudPoints?: any[] | null
+  defaultColor?: string
+  brushColor?: string
+  strokeJoin?: string
+  strokeCap?: string
+  miterLimit?: number
+  cssW?: number
+  cssH?: number
+  tagShapes?: any[] | null
+  hiddenShapeId?: any
+  [key: string]: any
 }
 
 const TAU = Math.PI * 2
@@ -119,7 +154,7 @@ function cameraScale(camera) {
 // v1 render.js generateArrowPath (uses geometric.lineAngle + pointRotate):
 // reference point is 10 CSS px below the end; rotate around end by angle+120 /
 // angle+60.  `scale` is CSS px per image px, so 10/scale is 10 CSS px in world.
-export function generateArrowPath(shape, scale) {
+export function generateArrowPath(shape: DoodleShape, scale: number): number[] {
   const pos = shape.pos
   const start = [pos[0], pos[1]]
   const end = [pos[2], pos[3]]
@@ -138,12 +173,23 @@ export function generateArrowPath(shape, scale) {
 }
 
 export class EditOverlay {
+  declare options: Required<EditOverlayOptions>
+  declare ownsCanvas: boolean
+  declare canvas: HTMLCanvasElement | null
+  declare ctx: CanvasRenderingContext2D | null
+  declare cssW: number
+  declare cssH: number
+  declare _hadOverlay: boolean
+  declare dpr: number
+  declare _destroyed: boolean
+  declare lastRender: { temp: number; hover: number; anchors: number; cloud: number; tags: number } | null
+
   /**
    * @param {HTMLCanvasElement|object|null} canvasOrOptions
    *   canvas element to draw into, or an options object `{canvas?, container?, ...}`.
    * @param {object} [options] strokeWidth/pointRadius/anchorRadius/defaultColor/brushColor/zIndex/container
    */
-  constructor(canvasOrOptions = null, options = {}) {
+  constructor(canvasOrOptions: any = null, options: EditOverlayOptions = {}) {
     let canvas = canvasOrOptions
     if (!canvas || typeof canvas !== "object" || canvas.nodeType !== 1) {
       options = canvasOrOptions || options || {}
@@ -206,7 +252,7 @@ export class EditOverlay {
     return this
   }
 
-  setOptions(options = {}) {
+  setOptions(options: EditOverlayOptions = {}) {
     this.options = { ...this.options, ...options }
     return this
   }
@@ -233,7 +279,7 @@ export class EditOverlay {
    * Render temp / hover / anchors / cloud ring.
    * @returns {{temp:number,hover:number,anchors:number,cloud:number}|null}
    */
-  render(args = {}) {
+  render(args: EditOverlayRenderArgs = {}) {
     if (this._destroyed || !this.ctx) return null
     const ctx = this.ctx
     const {

@@ -1,4 +1,26 @@
-export const changelogContent = {
+import type { Lang } from "../i18n"
+
+export interface ChangelogGroup {
+  label: string
+  items: string[]
+}
+
+export interface ChangelogEntry {
+  version: string
+  date: string
+  badge: string
+  title: string
+  summary: string
+  groups: ChangelogGroup[]
+}
+
+export interface ChangelogContent {
+  title: string
+  latest: string
+  entries: ChangelogEntry[]
+}
+
+export const changelogContent: Record<Lang, ChangelogContent> = {
   zh: {
     title: "更新日志",
     latest: "当前版本",
@@ -44,6 +66,7 @@ export const changelogContent = {
               "发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js + point-cloud-worker.js。",
               "提供中文 / 英文 README、MIT LICENSE 与第三方许可声明。",
               "提供完整 TypeScript 类型声明（index.d.ts），支持 IDE 类型提示与自动补全。",
+              "源码与演示站全量迁移到 TypeScript（doodle/*.ts、Vue `<script setup lang=\"ts\">`）；新增 pnpm typecheck 与 pnpm test:types。",
             ],
           },
           {
@@ -205,6 +228,7 @@ export const changelogContent = {
               "Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js + point-cloud-worker.js.",
               "Chinese / English READMEs, MIT LICENSE and third-party notices included.",
               "Complete TypeScript declarations (index.d.ts) for IDE type hints and autocomplete.",
+              "Source and demo site fully migrated to TypeScript (doodle/*.ts, Vue `<script setup lang=\"ts\">`); added pnpm typecheck and pnpm test:types.",
             ],
           },
           {

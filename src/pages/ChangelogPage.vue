@@ -1,11 +1,11 @@
-<script setup>
+<script setup lang="ts">
 import { computed } from "vue"
 import { Sparkles } from "@lucide/vue"
 import InfoLayout from "../components/InfoLayout.vue"
-import { changelogContent } from "../content/changelog"
+import { changelogContent, type ChangelogContent } from "../content/changelog"
 import { uiState } from "../ui-state"
 
-const content = computed(() => changelogContent[uiState.lang] || changelogContent.zh)
+const content = computed<ChangelogContent>(() => changelogContent[uiState.lang] || changelogContent.zh)
 </script>
 
 <template>

@@ -101,7 +101,7 @@
 // shape-level AABB sums (a partially visible shape contributes all its
 // instances).  bufferUploads / bytesUploaded / pathRebuilds are cumulative.
 
-import { colorToRgba } from "./color.js"
+import { colorToRgba } from "./color.ts"
 import {
   AA_PAD,
   ARROW_HEAD_AXIAL,
@@ -124,7 +124,8 @@ import {
   readCamera,
   worldViewBounds,
   boundsIntersect,
-} from "./shape-utils.js"
+} from "./shape-utils.ts"
+import type { StrokeCap, StrokeJoin, StrokeStyleInput } from "./shape-utils.ts"
 
 // ---------------------------------------------------------------------------
 // GLSL — primitive layer (rect / circle / ellipse / line / arrow_line / point)
@@ -872,8 +873,30 @@ function linkProgram(gl, vsSrc, fsSrc, uniformNames) {
   return { prog, u }
 }
 
+export interface ShapeRendererOptions {
+  strokeWidth?: number
+  pointRadius?: number
+  defaultColor?: string
+  strokeStyle?: StrokeStyleInput | null
+  join?: StrokeJoin
+  cap?: StrokeCap
+  miterLimit?: number
+  [key: string]: any
+}
+
 export class ShapeRenderer {
-  constructor(canvas, options = {}) {
+  /**
+   * The renderer keeps a large amount of internal GPU/state bookkeeping whose
+   * shape is an implementation detail; the public surface is the methods
+   * below.  The index signature keeps those internal mirrors accessible while
+   * the constructor options and public methods stay typed.
+   */
+  [key: string]: any
+
+  declare canvas: HTMLCanvasElement
+  declare gl: WebGL2RenderingContext
+
+  constructor(canvas: HTMLCanvasElement, options: ShapeRendererOptions = {}) {
     if (!canvas) throw new Error("ShapeRenderer: a canvas is required")
     this.canvas = canvas
     this._options = options
@@ -1474,7 +1497,7 @@ export class ShapeRenderer {
         this.updateShape(shape)
         continue
       }
-      const rec = this._makeRecord(shape)
+      const rec: any = this._makeRecord(shape)
       if (!rec) continue
       if (rec.category === "primitive") rec.kind = kindOfType(rec.type)
       this._shapes.set(key, rec)

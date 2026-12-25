@@ -40,8 +40,8 @@
 //   * WebGL context loss: preventDefault on lost; on restored recompile programs,
 //     recreate VAOs and re-upload the current dataset, then render once.
 
-import { cameraToMat3, cssToWorld } from "./camera.js"
-import { pickPoint } from "./point-cloud.js"
+import { cameraToMat3, cssToWorld } from "./camera.ts"
+import { pickPoint } from "./point-cloud.ts"
 
 const VERT = `#version 300 es
 precision highp float;
@@ -167,9 +167,40 @@ function clampNum(v, lo, hi, fallback) {
   return n < lo ? lo : n > hi ? hi : n
 }
 
+export interface PointCloudRendererOptions {
+  pointSize?: number
+  density?: boolean
+  densityK?: number
+  densityMax?: number
+  lodThreshold?: number
+  lodThresholdPx?: number
+  hystIn?: number
+  hystOut?: number
+  mode?: string | boolean | null
+  lod?: boolean
+  rings?: boolean
+  preserveDrawingBuffer?: boolean
+  powerPreference?: WebGLPowerPreference
+  autoRenderOnRestore?: boolean
+  onContextLost?: (event: any) => void
+  onContextRestored?: (event: any, state: any) => void
+  onContextError?: (error: any) => void
+  [key: string]: any
+}
+
 export class PointCloudRenderer {
+  /**
+   * Large internal GPU/state bookkeeping; public methods are the supported
+   * surface.  The index signature keeps the internal mirrors accessible while
+   * constructor options and public methods stay typed.
+   */
+  [key: string]: any
+
+  declare canvas: HTMLCanvasElement
+  declare gl: WebGL2RenderingContext | null
+
   /** True if this browser can create a WebGL2 context (safe to call in a try/catch). */
-  static isSupported() {
+  static isSupported(): boolean {
     try {
       if (typeof document === "undefined") return false
       const c = document.createElement("canvas")
@@ -179,7 +210,7 @@ export class PointCloudRenderer {
     }
   }
 
-  constructor(canvas, opts = {}) {
+  constructor(canvas: HTMLCanvasElement, opts: PointCloudRendererOptions = {}) {
     if (!canvas || typeof canvas.getContext !== "function") {
       throw new TypeError("PointCloudRenderer requires a canvas element")
     }
@@ -848,7 +879,7 @@ export class PointCloudRenderer {
   }
 }
 
-export function createPointCloudRenderer(canvas, opts) {
+export function createPointCloudRenderer(canvas: HTMLCanvasElement, opts?: PointCloudRendererOptions) {
   return new PointCloudRenderer(canvas, opts)
 }
 

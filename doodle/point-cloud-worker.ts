@@ -29,7 +29,7 @@
 // main thread are structuredClone'd first and the CLONE's buffers are transferred, so
 // the worker's own base cannot be detached. Every filter() reuses the original base.
 
-import { buildPointCloud, filterPointCloud } from "./point-cloud.js"
+import { buildPointCloud, filterPointCloud } from "./point-cloud.ts"
 
 const UPLOAD_SHARE_DEFAULT = 0.12
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v)
@@ -41,7 +41,7 @@ const builders = new Map()
 /** aborted build ids whose remaining chunks/commit should be ignored (+ late cancel) */
 const cancelled = new Set()
 
-function safePost(message, transfer) {
+function safePost(message: any, transfer: any = undefined) {
   try {
     if (transfer && transfer.length) self.postMessage(message, transfer)
     else self.postMessage(message)
@@ -175,7 +175,7 @@ function handleFilter(msg) {
   }
 }
 
-export function handleWorkerMessage(msg) {
+export function handleWorkerMessage(msg: any): void {
   if (!msg || typeof msg !== "object") return
   switch (msg.type) {
     case "build-begin": {

@@ -7,9 +7,11 @@
 //   await client.clear()        // drop worker's retained base dataset (memory release)
 //   client.dispose() / client.terminate()
 //
-// Default worker: new Worker(new URL('./point-cloud-worker.js', import.meta.url), {type:'module'})
-// (Vite dev/build understands this literal pattern; a bundler config for a library
-//  build can also inject workerFactory).
+// Default worker: new Worker(new URL('./point-cloud-worker.ts', import.meta.url), {type:'module'})
+// (Vite dev/build understands this literal pattern and compiles the TS worker from
+//  source; the library build rewrites this URL to './point-cloud-worker.js' so it
+//  matches the worker emitted next to the bundled library.  A bundler config for a
+//  library build can also inject workerFactory).
 //
 // build():
 //   * Typed path (chunked streaming): positions is a Float32Array and colors is one of
@@ -46,12 +48,37 @@
 //   The client also enforces non-decreasing fraction and suppresses onProgress
 //   exceptions so a UI callback cannot break the operation.
 
-import { buildPointCloud, filterPointCloud } from "./point-cloud.js"
+import { buildPointCloud, filterPointCloud } from "./point-cloud.ts"
 
 const DEFAULT_CHUNK_BYTES = 1 << 20 // 1 MiB per chunk (contract: e.g. 1–2 MB)
 const DEFAULT_UPLOAD_SHARE = 0.12
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const yieldToMain = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+export interface PointCloudWorkerClientOptions {
+  workerFactory?: () => any
+  chunkBytes?: number
+  uploadShare?: number
+}
+
+export interface PointCloudWorkerControlOptions {
+  onProgress?: (event: any) => void
+  signal?: AbortSignal
+}
+
+interface PendingOperation {
+  id: number
+  kind: string
+  promise: Promise<any>
+  signal: AbortSignal | null | undefined
+  lastFraction: number
+  settled: boolean
+  onAbort: (() => void) | null
+  cleanup: (() => void) | null
+  emit: ((evt: any) => void) | null
+  resolve: (value?: any) => void
+  reject: (reason?: any) => void
+}
 
 function abortError() {
   try { return new DOMException("Aborted", "AbortError") } catch { const e = new Error("Aborted"); e.name = "AbortError"; return e }
@@ -69,8 +96,8 @@ function isSingleColor(v) {
  * Decide between the chunked typed path and the whole-package path.
  * Exposed for tests/diagnostics: returns {kind:'chunked'|'whole', ...}.
  */
-export function planPointCloudWorkerInput(input, opts = {}) {
-  const baseOpts = { ...opts }
+export function planPointCloudWorkerInput(input: any, opts: Record<string, any> = {}) {
+  const baseOpts: Record<string, any> = { ...opts }
   delete baseOpts.onProgress
   delete baseOpts.signal
   const isObj = input && typeof input === "object" && !Array.isArray(input) && !ArrayBuffer.isView(input)
@@ -113,13 +140,26 @@ export function planPointCloudWorkerInput(input, opts = {}) {
 }
 
 export class PointCloudWorkerClient {
+  declare chunkBytes: number
+  declare uploadShare: number
+  declare worker: any
+  declare _workerBroken: boolean
+  declare _workerError: any
+  declare _pending: Map<number, PendingOperation>
+  declare _seq: number
+  declare _disposed: boolean
+  declare _fallbackBase: any
+  declare _onMessage: (ev: any) => void
+  declare _onError: (ev: any) => void
+  declare _onMessageError: () => void
+
   /**
    * @param {object} [options]
    *   workerFactory?: () => Worker-like   (defaults to the Vite-friendly module Worker)
    *   chunkBytes?: number                 (default 1 MiB; 256 KiB..8 MiB clamped)
    *   uploadShare?: number                (default 0.12 of overall progress for chunks)
    */
-  constructor(options = {}) {
+  constructor(options: PointCloudWorkerClientOptions = {}) {
     this.chunkBytes = Number.isFinite(Number(options.chunkBytes))
       ? Math.max(256 * 1024, Math.min(8 * 1024 * 1024, Math.floor(Number(options.chunkBytes))))
       : DEFAULT_CHUNK_BYTES
@@ -155,7 +195,7 @@ export class PointCloudWorkerClient {
     try {
       if (typeof options.workerFactory === "function") this.worker = options.workerFactory()
       else if (typeof Worker !== "undefined") {
-        this.worker = new Worker(new URL("./point-cloud-worker.js", import.meta.url), { type: "module" })
+        this.worker = new Worker(new URL("./point-cloud-worker.ts", import.meta.url), { type: "module" })
       }
     } catch (err) {
       this._workerError = err
@@ -175,7 +215,7 @@ export class PointCloudWorkerClient {
   }
 
   // -------------------------------------------------------------- internals
-  _post(message, transfer) {
+  _post(message: any, transfer: any = undefined) {
     if (!this.worker) throw new Error("PointCloudWorkerClient: no worker")
     if (transfer && transfer.length) this.worker.postMessage(message, transfer)
     else this.worker.postMessage(message)
@@ -185,10 +225,11 @@ export class PointCloudWorkerClient {
     return !!this.worker && !this._workerBroken
   }
 
-  _track(id, kind, onProgress, signal) {
-    let resolve, reject
+  _track(id: number, kind: string, onProgress: any, signal: any): PendingOperation {
+    let resolve: (value?: any) => void
+    let reject: (reason?: any) => void
     const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-    const p = {
+    const p: PendingOperation = {
       id, kind, promise, signal, lastFraction: -1, settled: false,
       onAbort: null, cleanup: null, emit: null,
       resolve: (v) => { if (p.settled) return; p.settled = true; resolve(v) },
@@ -226,7 +267,7 @@ export class PointCloudWorkerClient {
     return p
   }
 
-  _handleMessage(msg) {
+  _handleMessage(msg: any) {
     if (!msg || typeof msg !== "object") return
     if (msg.type === "progress") {
       const p = this._pending.get(msg.id)
@@ -243,7 +284,7 @@ export class PointCloudWorkerClient {
       p.cleanup()
       if (msg.type === "result") { p.resolve(msg.dataset); return }
       if (msg.type === "cleared") { p.resolve(undefined); return }
-      const err = new Error(msg.message || "PointCloudWorker error")
+      const err = new Error(msg.message || "PointCloudWorker error") as Error & { workerStack?: string }
       err.name = msg.name || "PointCloudWorkerError"
       if (msg.stack) err.workerStack = msg.stack
       p.reject(err)
@@ -252,7 +293,7 @@ export class PointCloudWorkerClient {
 
   // ------------------------------------------------------------ public API
   /** Build in the worker from chunked/whole input. Resolves to the dataset. */
-  async build(input, opts = {}, control = {}) {
+  async build(input: any, opts: Record<string, any> = {}, control: PointCloudWorkerControlOptions = {}) {
     if (this._disposed) throw new Error("PointCloudWorkerClient is disposed")
     const { onProgress, signal } = control || {}
     if (signal && signal.aborted) throw abortError()
@@ -280,7 +321,7 @@ export class PointCloudWorkerClient {
     return p.promise
   }
 
-  async _sendChunkedBuild(p, plan) {
+  async _sendChunkedBuild(p: PendingOperation, plan: any) {
     const id = p.id
     const share = this.uploadShare
     const n = plan.n
@@ -349,7 +390,7 @@ export class PointCloudWorkerClient {
   }
 
   /** Filter the worker-retained base dataset; same semantics as filterPointCloud(base, categories). */
-  async filter(params = {}, control = {}) {
+  async filter(params: any = {}, control: PointCloudWorkerControlOptions = {}) {
     if (this._disposed) throw new Error("PointCloudWorkerClient is disposed")
     const { onProgress, signal } = control || {}
     if (signal && signal.aborted) throw abortError()
@@ -414,7 +455,7 @@ export class PointCloudWorkerClient {
   terminate() { this.dispose() }
 
   // --------------------------------------------- main-thread fallback paths
-  async _buildOnMain(input, opts, onProgress, signal) {
+  async _buildOnMain(input: any, opts: any, onProgress: any, signal: any) {
     if (signal && signal.aborted) throw abortError()
     let last = -1
     const emit = (p) => {
@@ -433,7 +474,7 @@ export class PointCloudWorkerClient {
     return ds
   }
 
-  async _filterOnMain(categories, onProgress, signal) {
+  async _filterOnMain(categories: any, onProgress: any, signal: any) {
     if (signal && signal.aborted) throw abortError()
     if (!this._fallbackBase) throw new Error("PointCloudWorkerClient: no base dataset (worker unavailable and no main-thread build)")
     let last = -1
@@ -450,7 +491,7 @@ export class PointCloudWorkerClient {
   }
 }
 
-export function createPointCloudWorkerClient(options) {
+export function createPointCloudWorkerClient(options?: PointCloudWorkerClientOptions) {
   return new PointCloudWorkerClient(options)
 }
 

@@ -1,8 +1,8 @@
-<script setup>
+<script setup lang="ts">
 import { onMounted, onBeforeUnmount, reactive, ref, markRaw, computed, nextTick } from "vue"
 import osd from "openseadragon"
 import _ from "lodash"
-import { NColorPicker, NSlider, useMessage } from "naive-ui"
+import { NColorPicker, NSlider, useMessage, type MessageApi } from "naive-ui"
 import {
   Hand,
   Square,
@@ -18,11 +18,26 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   RotateCw,
+  type LucideIcon,
 } from "@lucide/vue"
-import { createDoodle } from "../doodle/main.js"
-import { cssToWorld } from "../doodle/camera.js"
+import { createDoodle } from "../doodle/main.ts"
+import { cssToWorld } from "../doodle/camera.ts"
+import type {
+  Doodle,
+  DoodlePointCloudCategory,
+  DoodlePointCloudInfo,
+  DoodlePointCloudMode,
+  DoodlePointCloudQuery,
+  DoodlePointCloudQueryResult,
+  DoodlePointCloudRenderState,
+  DoodlePointHit,
+  DoodleSetPointCloudFilterOptions,
+  DoodleShapeId,
+  DoodleStats,
+  DoodleTool,
+} from "../doodle/main.ts"
 import { defaultOsdConf } from "./tools/default-osd-conf"
-import { t, uiState } from "./ui-state"
+import { t, uiState, type MessageKey } from "./ui-state"
 import SiteHeader from "./components/SiteHeader.vue"
 import {
   PALETTE,
@@ -34,16 +49,118 @@ import {
   resetIds,
 } from "./tools/data"
 
-const message = useMessage()
-const osdRef = ref(null)
+/** Minimal structural view of the OpenSeadragon viewer APIs used by the demo. */
+interface OsdViewport {
+  getZoom(immediately?: boolean): number
+  getHomeZoom(): number
+  getFlip(): boolean
+  setFlip(flipped: boolean): void
+  setRotation(degrees: number, immediately?: boolean): void
+}
+
+interface OsdSource {
+  width: number
+  height: number
+}
+
+interface OsdViewer {
+  viewport: OsdViewport
+  source: OsdSource
+  addHandler(eventName: string, handler: () => void): void
+  destroy(): void
+}
+
+interface HoverShapeInfo {
+  id: DoodleShapeId | null
+  type: string
+  tag: string
+}
+
+interface CloudInfo extends DoodlePointCloudInfo {
+  genMs?: number
+  filterBuildMs?: number | null
+  filterCount?: number
+}
+
+type QueryWhere = "none" | "red" | "bright" | "left"
+
+/** Viewer state reported by the point-cloud layer (see PointCloudRenderer.getState). */
+interface DemoPointRenderState extends DoodlePointCloudRenderState {
+  kind?: string
+  cell?: number
+  instances?: number
+  drawCalls?: number
+}
+
+/** Shape-layer stats fields surfaced in the status bar. */
+interface DemoShapeRenderState {
+  drawCalls?: number
+  primitiveInstances?: number
+  primitiveInstancesTotal?: number
+  pathInstances?: number
+  pathSegments?: number
+}
+
+interface StatusItem {
+  key: string
+  val: string
+  live?: boolean
+}
+
+interface ToolDefinition {
+  key: DoodleTool
+  labelKey: MessageKey
+  icon: LucideIcon
+  sep?: boolean
+}
+
+interface DemoState {
+  viewer: OsdViewer | null
+  doodle: Doodle | null
+  ready: boolean
+  mode: DoodleTool
+  brushColor: string
+  readonly: boolean
+  busy: string
+  busyProgress: number | null
+  busyPhase: string
+  pointSize: number
+  cloudMode: DoodlePointCloudMode
+  density: boolean
+  cloudCount: number
+  cloudInfo: CloudInfo | null
+  categories: DoodlePointCloudCategory[]
+  selectedCats: number[]
+  filtering: boolean
+  filterProgress: number
+  queryVisible: boolean
+  queryWhere: QueryWhere
+  queryBusy: boolean
+  queryResult: DoodlePointCloudQueryResult | null
+  queryError: string
+  hoverPoint: DoodlePointHit | null
+  selectedCloud: DoodlePointHit | null
+  stats: DoodleStats | null
+  fps: number
+  dpr: number
+  pointerInside: boolean
+  mouseWorld: { x: number | null; y: number | null }
+  hoverShapeInfo: HoverShapeInfo | null
+  flipH: boolean
+  flipV: boolean
+  rotationDeg: number
+}
+
+const message: MessageApi = useMessage()
+const osdRef = ref<HTMLDivElement | null>(null)
 const fps = ref(0)
 const quickColorOpen = ref(false)
-const quickColorRef = ref(null)
+const quickColorRef = ref<HTMLElement | null>(null)
 const customColorOpen = ref(false)
 const rotateOpen = ref(false)
-const rotateRef = ref(null)
-const rotateDialRef = ref(null)
-const toolDefs = [
+const rotateRef = ref<HTMLElement | null>(null)
+const rotateDialRef = ref<HTMLDivElement | null>(null)
+const toolDefs: ToolDefinition[] = [
   { key: "move", labelKey: "tool.move", icon: Hand },
   { key: "rect", labelKey: "tool.rect", icon: Square, sep: true },
   { key: "polygon", labelKey: "tool.polygon", icon: Pentagon },
@@ -57,7 +174,7 @@ const toolDefs = [
 ]
 const dialTickAngles = Array.from({ length: 12 }, (_, i) => i * 30)
 
-const state = reactive({
+const state = reactive<DemoState>({
   viewer: null,
   doodle: null,
   ready: false,
@@ -95,22 +212,24 @@ const state = reactive({
 })
 
 const localizedTools = computed(() => toolDefs.map((tool) => ({ ...tool, label: t(tool.labelKey) })))
-const shapeTypeLabels = computed(() => Object.fromEntries(toolDefs.map((tool) => [tool.key, t(tool.labelKey)])))
+const shapeTypeLabels = computed<Record<string, string>>(() =>
+  Object.fromEntries(toolDefs.map((tool) => [tool.key, t(tool.labelKey)])),
+)
 const cloudLoaded = computed(() => state.cloudCount > 0)
-const queryWhereOptions = computed(() => ({
+const queryWhereOptions = computed<Record<QueryWhere, string>>(() => ({
   none: t("query.whereNone"),
   red: "R ≥ 200",
   bright: "max(R,G,B) ≥ 220",
   left: t("query.whereLeft"),
 }))
 
-function formatZoom(zoom) {
+function formatZoom(zoom: number): string {
   if (!Number.isFinite(zoom)) return "—"
   const n = zoom >= 10 ? Math.round(zoom) : Math.round(zoom * 10) / 10
   return `${n}X`
 }
 
-function currentZoom() {
+function currentZoom(): number {
   try {
     const vp = state.viewer?.viewport
     const z = vp?.getZoom?.(true)
@@ -122,7 +241,7 @@ function currentZoom() {
   return NaN
 }
 
-function hoverShapeLabel(info) {
+function hoverShapeLabel(info: HoverShapeInfo | null): string {
   if (!info) return "—"
   const type = shapeTypeLabels.value[info.type] || info.type || t("tool.fallback")
   const id = info.id != null ? ` #${info.id}` : ""
@@ -130,11 +249,11 @@ function hoverShapeLabel(info) {
   return `${type}${id}${tag}`
 }
 
-const statusItems = computed(() => {
+const statusItems = computed<StatusItem[]>(() => {
   const s = state.stats
-  const point = s?.point
-  const shape = s?.shape
-  const items = [
+  const point = s?.point as DemoPointRenderState | null | undefined
+  const shape = s?.shape as DemoShapeRenderState | null | undefined
+  const items: StatusItem[] = [
     { key: t("status.fps"), val: `${fps.value} fps`, live: fps.value >= 55 },
     {
       key: t("status.pointCloud"),
@@ -192,12 +311,12 @@ let rafId = 0
 let fpsFrames = 0
 let fpsStart = 0
 
-function syncPointerInfo() {
+function syncPointerInfo(): void {
   const d = state.doodle
   if (!d) return
   const inside = state.pointerInside
-  let nx = null
-  let ny = null
+  let nx: number | null = null
+  let ny: number | null = null
   if (inside && d.mouse && d.camera) {
     const w = cssToWorld(d.camera, d.mouse.x, d.mouse.y)
     if (Number.isFinite(w.x) && Number.isFinite(w.y)) {
@@ -208,7 +327,9 @@ function syncPointerInfo() {
   if (state.mouseWorld.x !== nx || state.mouseWorld.y !== ny) state.mouseWorld = { x: nx, y: ny }
 
   const hs = inside ? d.hoverShape : null
-  const next = hs ? { id: hs.id ?? null, type: hs.type || "", tag: hs.tag == null ? "" : String(hs.tag) } : null
+  const next: HoverShapeInfo | null = hs
+    ? { id: hs.id ?? null, type: hs.type || "", tag: hs.tag == null ? "" : String(hs.tag) }
+    : null
   const prev = state.hoverShapeInfo
   if (!next) {
     if (prev) state.hoverShapeInfo = null
@@ -217,7 +338,7 @@ function syncPointerInfo() {
   }
 }
 
-function tickFps(t) {
+function tickFps(t: number): void {
   if (!fpsStart) fpsStart = t
   fpsFrames++
   if (t - fpsStart >= 500) {
@@ -232,7 +353,7 @@ function tickFps(t) {
 let lastStatsAt = 0
 let statTimer = 0
 
-function initOsd() {
+function initOsd(): void {
   const el = osdRef.value
   if (!el) return
   const conf = {
@@ -247,17 +368,17 @@ function initOsd() {
     showNavigationControl: false,
     zoomPerClick: 1.0,
   }
-  const viewer = new osd.Viewer(conf)
+  const viewer: OsdViewer = new osd.Viewer(conf)
   state.viewer = markRaw(viewer)
   viewer.addHandler("open", () => {
     initDoodle()
   })
 }
 
-async function initDoodle() {
+async function initDoodle(): Promise<void> {
   if (state.doodle) return
-  let d = null
-  await new Promise((resolve) => {
+  let d: Doodle | null = null
+  await new Promise<void>((resolve) => {
     d = createDoodle({
       viewer: state.viewer,
       onAdd: (shape) => d.addShape(shape),
@@ -302,22 +423,22 @@ async function initDoodle() {
   d.addShapes(showcaseShapes(state.viewer.source.width, state.viewer.source.height))
 }
 
-function setMode(mode) {
+function setMode(mode: DoodleTool): void {
   if (!state.doodle) return
   state.mode = mode
   state.doodle.setMode(mode)
 }
-function setBrushColor(c) {
+function setBrushColor(c: string): void {
   if (!c) return
   state.brushColor = c
   state.doodle?.setBrushColor(c)
 }
-function pickQuickColor(c) {
+function pickQuickColor(c: string): void {
   setBrushColor(c)
   quickColorOpen.value = false
 }
-function onColorOutside(e) {
-  const t = e.target
+function onColorOutside(e: PointerEvent): void {
+  const t = e.target as Node | null
   if (quickColorOpen.value && quickColorRef.value && !quickColorRef.value.contains(t)) quickColorOpen.value = false
   if (customColorOpen.value) {
     const insidePicker = t instanceof Element && !!t.closest(".d2-color-picker-wrap, .n-color-picker-panel")
@@ -325,28 +446,28 @@ function onColorOutside(e) {
   }
   if (rotateOpen.value && rotateRef.value && !rotateRef.value.contains(t)) rotateOpen.value = false
 }
-function onColorKeydown(e) {
+function onColorKeydown(e: KeyboardEvent): void {
   if (e.key === "Escape") {
     quickColorOpen.value = false
     customColorOpen.value = false
     rotateOpen.value = false
   }
 }
-function setReadonly(v) {
+function setReadonly(v: boolean): void {
   state.readonly = v
   state.doodle?.setReadOnly(v)
 }
-function clearShapes() {
+function clearShapes(): void {
   state.doodle?.clearShapes()
 }
-function clearCloud() {
+function clearCloud(): void {
   state.doodle?.clearPointCloud()
   resetCloudUi()
 }
 
 let filterTimer = 0
 let filterSeq = 0
-function resetCloudUi() {
+function resetCloudUi(): void {
   if (filterTimer) clearTimeout(filterTimer)
   filterTimer = 0
   filterSeq++
@@ -363,7 +484,7 @@ function resetCloudUi() {
   state.selectedCloud = null
 }
 
-async function withBusy(label, fn) {
+async function withBusy(label: string, fn: () => void | Promise<void>): Promise<void> {
   if (state.busy) return
   state.busy = label
   state.busyProgress = null
@@ -382,13 +503,13 @@ async function withBusy(label, fn) {
   }
 }
 
-function addShowcase() {
+function addShowcase(): void {
   const d = state.doodle
   if (!d) return
   d.addShapes(showcaseShapes(state.viewer.source.width, state.viewer.source.height))
   state.stats = d.getStats()
 }
-function addEditablePoints(n) {
+function addEditablePoints(n: number): Promise<void> {
   return withBusy(t("busy.genPoints", { n: n.toLocaleString() }), () => {
     const s = state.viewer.source
     const shapes = randomEditablePoints(n, s.width, s.height)
@@ -396,14 +517,14 @@ function addEditablePoints(n) {
     state.stats = state.doodle.getStats()
   })
 }
-function addRects(n) {
+function addRects(n: number): Promise<void> {
   return withBusy(t("busy.genRects", { n: n.toLocaleString() }), () => {
     const s = state.viewer.source
     state.doodle.addShapes(randomRects(n, s.width, s.height, 2001 + n))
     state.stats = state.doodle.getStats()
   })
 }
-function addMixed(n) {
+function addMixed(n: number): Promise<void> {
   return withBusy(t("busy.genMixed", { n: n.toLocaleString() }), () => {
     const s = state.viewer.source
     state.doodle.addShapes(randomMixed(n, s.width, s.height))
@@ -411,7 +532,7 @@ function addMixed(n) {
   })
 }
 
-const phaseKeyMap = {
+const phaseKeyMap: Record<string, MessageKey> = {
   prepare: "phase.prepare",
   read: "phase.read",
   parse: "phase.parse",
@@ -437,13 +558,13 @@ const phaseKeyMap = {
   filterDone: "phase.filterDone",
   "chunk-upload": "phase.chunkUpload",
 }
-function phaseText(phase) {
+function phaseText(phase: string): string {
   const key = phaseKeyMap[phase]
   if (key) return t(key)
   return phase || t("phase.processing")
 }
 
-function loadCloud(n) {
+function loadCloud(n: number): Promise<void> {
   return withBusy(t("busy.genCloud", { n: n.toLocaleString() }), async () => {
     const s = state.viewer.source
     state.busyProgress = 0
@@ -476,18 +597,18 @@ function loadCloud(n) {
   })
 }
 
-function scheduleFilter() {
+function scheduleFilter(): void {
   if (filterTimer) clearTimeout(filterTimer)
-  filterTimer = setTimeout(() => {
+  filterTimer = window.setTimeout(() => {
     filterTimer = 0
     applyFilter()
   }, 140)
 }
 
-function isCatSelected(c) {
+function isCatSelected(c: DoodlePointCloudCategory): boolean {
   return state.selectedCats.includes(c.index)
 }
-function toggleCategory(c) {
+function toggleCategory(c: DoodlePointCloudCategory): void {
   if (!cloudLoaded.value || state.filtering) return
   const i = state.selectedCats.indexOf(c.index)
   if (i >= 0) state.selectedCats.splice(i, 1)
@@ -495,14 +616,14 @@ function toggleCategory(c) {
   state.queryResult = null
   scheduleFilter()
 }
-function selectAllCategories() {
+function selectAllCategories(): void {
   if (!cloudLoaded.value) return
   state.selectedCats = state.categories.map((c) => c.index)
   state.queryResult = null
   scheduleFilter()
 }
 
-async function applyFilter() {
+async function applyFilter(): Promise<void> {
   const d = state.doodle
   if (!d || !state.cloudCount) return
   const seq = ++filterSeq
@@ -511,7 +632,7 @@ async function applyFilter() {
   try {
     const all = state.categories.length > 0 && state.selectedCats.length === state.categories.length
     const cats = state.selectedCats.slice()
-    const opts = {
+    const opts: DoodleSetPointCloudFilterOptions = {
       onProgress: (ev) => {
         if (seq !== filterSeq || !ev) return
         if (Number.isFinite(ev.fraction)) state.filterProgress = Math.max(0, Math.min(1, ev.fraction))
@@ -522,7 +643,7 @@ async function applyFilter() {
     state.stats = d.getStats()
     if (info) {
       state.cloudInfo = {
-        ...(state.cloudInfo || {}),
+        ...(state.cloudInfo as CloudInfo),
         worker: info.worker ?? state.cloudInfo?.worker,
         filter: info.filter,
         filterBuildMs: info.buildMs,
@@ -542,13 +663,13 @@ async function applyFilter() {
   }
 }
 
-function runQuery() {
+function runQuery(): void {
   const d = state.doodle
   if (!d || !state.cloudCount) return
   state.queryBusy = true
   state.queryError = ""
   try {
-    const q = { limit: 5, offset: 0 }
+    const q: DoodlePointCloudQuery = { limit: 5, offset: 0 }
     if (state.categories.length) {
       q.categories = state.selectedCats.length === state.categories.length ? undefined : state.selectedCats.slice()
     }
@@ -568,27 +689,27 @@ function runQuery() {
   }
 }
 
-function setCloudMode(mode) {
+function setCloudMode(mode: DoodlePointCloudMode): void {
   state.cloudMode = mode
   state.doodle?.setPointCloudMode(mode)
   state.stats = state.doodle?.getStats() || null
 }
-function setPointSize(v) {
+function setPointSize(v: number): void {
   state.pointSize = v
   state.doodle?.setPointCloudPointSize(v)
 }
-function setDensity(v) {
+function setDensity(v: boolean): void {
   state.density = v
   state.doodle?.setPointCloudDensity(v)
 }
 
-function normalizeDeg(deg) {
+function normalizeDeg(deg: number): number {
   let d = ((deg % 360) + 360) % 360
   if (d > 180) d -= 360
   return d
 }
 
-function syncViewTransform() {
+function syncViewTransform(): void {
   const vp = state.viewer?.viewport
   if (!vp) return
   // OSD only has a horizontal flip; vertical mirror = horizontal flip + 180°.
@@ -597,20 +718,20 @@ function syncViewTransform() {
   if (vp.getFlip() !== flip) vp.setFlip(flip)
   vp.setRotation(rotation, true)
 }
-function toggleFlipH() {
+function toggleFlipH(): void {
   state.flipH = !state.flipH
   syncViewTransform()
 }
-function toggleFlipV() {
+function toggleFlipV(): void {
   state.flipV = !state.flipV
   syncViewTransform()
 }
-function setRotationDeg(deg) {
+function setRotationDeg(deg: number): void {
   if (!Number.isFinite(deg)) return
   state.rotationDeg = normalizeDeg(deg)
   syncViewTransform()
 }
-function resetViewTransform() {
+function resetViewTransform(): void {
   state.flipH = false
   state.flipV = false
   state.rotationDeg = 0
@@ -618,7 +739,7 @@ function resetViewTransform() {
 }
 
 let rotateDragging = false
-function updateRotationFromPointer(e) {
+function updateRotationFromPointer(e: PointerEvent): void {
   const el = rotateDialRef.value
   if (!el) return
   const r = el.getBoundingClientRect()
@@ -627,16 +748,16 @@ function updateRotationFromPointer(e) {
   if (Math.hypot(dx, dy) < 4) return
   setRotationDeg((Math.atan2(dx, -dy) * 180) / Math.PI)
 }
-function onRotatePointerMove(e) {
+function onRotatePointerMove(e: PointerEvent): void {
   if (rotateDragging) updateRotationFromPointer(e)
 }
-function endRotateDrag() {
+function endRotateDrag(): void {
   rotateDragging = false
   window.removeEventListener("pointermove", onRotatePointerMove)
   window.removeEventListener("pointerup", endRotateDrag)
   window.removeEventListener("pointercancel", endRotateDrag)
 }
-function beginRotateDrag(e) {
+function beginRotateDrag(e: PointerEvent): void {
   if (e.button != null && e.button !== 0) return
   e.preventDefault()
   rotateDragging = true
@@ -645,7 +766,7 @@ function beginRotateDrag(e) {
   window.addEventListener("pointerup", endRotateDrag)
   window.addEventListener("pointercancel", endRotateDrag)
 }
-function copyShapes() {
+function copyShapes(): void {
   const json = JSON.stringify(state.doodle.getShapes())
   navigator.clipboard?.writeText(json).then(
     () => message.success(t("msg.copied")),

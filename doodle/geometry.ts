@@ -5,10 +5,12 @@
 // `doodle.tempShape` taking precedence (v1 spliced the original out and pushed
 // the temp clone). A linear fallback remains for facades without the Map.
 import { lineLength, pointInPolygon } from "geometric"
-import { getBounds } from "./bounds.js"
+import { getBounds } from "./bounds.ts"
+import type { Doodle } from "./doodle.ts"
+import type { DoodlePoint2D, DoodleShape, DoodleShapeId } from "./types.ts"
 
 // 点是否在shape内
-export const pointInShape = (doodle, point, shape, buffer) => {
+export const pointInShape = (doodle: Doodle, point: DoodlePoint2D, shape: DoodleShape | null | undefined, buffer: number): boolean => {
   if (!shape) {
     return false
   }
@@ -99,7 +101,7 @@ export const pointInShape = (doodle, point, shape, buffer) => {
 }
 
 // 获取shape的面积
-export const getShapeArea = (doodle, shape) => {
+export const getShapeArea = (doodle: Doodle, shape: DoodleShape): number => {
   const shapeTypeGetShapeAreaFuncMap = {
     // 移动
     [doodle.tools.move]: (shape) => {},
@@ -144,7 +146,7 @@ export const getShapeArea = (doodle, shape) => {
 }
 
 // 获取多边形面积
-export const getPolygonArea = (pos) => {
+export const getPolygonArea = (pos: number[]): number => {
   let area = 0
   const n = pos.length / 2
   for (let i = 0; i < n; i++) {
@@ -158,7 +160,7 @@ export const getPolygonArea = (pos) => {
 }
 
 // 多边形工具下距离初始点过近
-export const isPolygonToolToStartPointTooClose = (doodle) => {
+export const isPolygonToolToStartPointTooClose = (doodle: Doodle): boolean => {
   if (!doodle.tempShape) {
     return false
   }
@@ -182,7 +184,7 @@ export const isPolygonToolToStartPointTooClose = (doodle) => {
 // Committed/original shape by id (never the tempShape clone). v1 used
 // `doodle.shapes.find(item => item.id === id)` for "originalShape" in
 // mouse-handler's commit paths; 2.0 uses the Map when available.
-export const getCommittedShape = (doodle, id) => {
+export const getCommittedShape = (doodle: Doodle, id: DoodleShapeId): DoodleShape | undefined => {
   const byId = doodle._shapeById
   if (byId && typeof byId.get === "function") {
     const found = byId.get(id)
@@ -192,14 +194,14 @@ export const getCommittedShape = (doodle, id) => {
   return doodle.shapes.find((item) => item.id === id)
 }
 
-export const resolveShape = (doodle, id) => {
+export const resolveShape = (doodle: Doodle, id: DoodleShapeId): DoodleShape | undefined => {
   const temp = doodle.tempShape
   if (temp && temp.id === id && temp.id !== null && temp.id !== undefined) return temp
   return getCommittedShape(doodle, id)
 }
 
 // 获取悬浮的shape
-export const getHoverShape = (doodle) => {
+export const getHoverShape = (doodle: Doodle): DoodleShape | null => {
   if (doodle.readonly) return null
   let ret = null
   if (doodle.mode !== doodle.tools.move) {
@@ -245,8 +247,8 @@ export const getHoverShape = (doodle) => {
 }
 
 // 生成锚点列表
-export const generateAnchors = (doodle) => {
-  let getAnchors = (doodle) => {
+export const generateAnchors = (doodle: Doodle): void => {
+  let getAnchors = (doodle: Doodle): DoodlePoint2D[] => {
     if (!doodle.tempShape) {
       return []
     }
@@ -326,7 +328,7 @@ export const generateAnchors = (doodle) => {
   doodle.anchors = getAnchors(doodle)
 }
 // 悬浮的锚点
-export const getHoverAnchor = (doodle) => {
+export const getHoverAnchor = (doodle: Doodle): DoodlePoint2D | null => {
   if (!doodle.anchors.length) {
     return null
   }

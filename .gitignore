@@ -11,6 +11,8 @@ node_modules
 *.local
 .vite-cache
 release/
+.build-lib/
+.vite-ts-check/
 
 # Editor directories and files
 .vscode/*

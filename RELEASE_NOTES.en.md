@@ -37,6 +37,7 @@ npm install @wtsml/doodle openseadragon
 - Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js + point-cloud-worker.js.
 - Chinese / English READMEs, MIT LICENSE and third-party notices included.
 - Complete TypeScript declarations (index.d.ts) for IDE type hints and autocomplete.
+- Source and demo site fully migrated to TypeScript (`doodle/*.ts`, Vue `<script setup lang="ts">`); `pnpm typecheck` covers library, templates and scripts.
 
 ## Fixes
 

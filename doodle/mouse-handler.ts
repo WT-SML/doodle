@@ -13,25 +13,26 @@
 //     v1 left that `else` branch empty, so dragging a shape/anchor only changed
 //     tempShape and never fired onUpdate (works for points too).
 import _ from "lodash"
-import { generateAnchors, getCommittedShape, isPolygonToolToStartPointTooClose } from "./geometry.js"
-import { getBounds } from "./bounds.js"
+import { generateAnchors, getCommittedShape, isPolygonToolToStartPointTooClose } from "./geometry.ts"
+import { getBounds } from "./bounds.ts"
+import type { Doodle } from "./doodle.ts"
 
 // 鼠标按下
-export const handleMouseDown = (doodle) => {
+export const handleMouseDown = (doodle: Doodle): void => {
   getMouseHandler(doodle).handleMouseDown()
 }
 // 鼠标抬起
-export const handleMouseUp = (doodle) => {
+export const handleMouseUp = (doodle: Doodle): void => {
   getMouseHandler(doodle).handleMouseUp()
 }
 // 鼠标移动
-export const handleMouseMove = (doodle) => {
+export const handleMouseMove = (doodle: Doodle): void => {
   getMouseHandler(doodle).handleMouseMove()
 }
 
 // v1 kept the drag scratch state in module scope (shared between all Doodle
 // instances). 2.0 stores it on the instance, so multiple editors/tests don't mix.
-const getEditState = (doodle) => {
+const getEditState = (doodle: Doodle) => {
   let st = doodle._editState
   if (!st) {
     st = doodle._editState = {
@@ -45,7 +46,7 @@ const getEditState = (doodle) => {
 }
 
 // 获取鼠标处理器
-export const getMouseHandler = (doodle) => {
+export const getMouseHandler = (doodle: Doodle) => {
   const st = getEditState(doodle)
   // 工具对应的鼠标处理函数
   const toolsMouseMap = {
@@ -789,7 +790,7 @@ export const getMouseHandler = (doodle) => {
           return
         }
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd & doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        ;(doodle.conf.onAdd as any) & (doodle.conf.onAdd(_.cloneDeep(doodle.tempShape)) as any)
         doodle.tempShape = null
       },
       // 移动

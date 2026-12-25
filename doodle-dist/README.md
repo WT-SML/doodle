@@ -28,7 +28,7 @@ npm install @wtsml/doodle openseadragon
 
 ## 快速开始
 
-从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。
+从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/（TypeScript），库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。
 
 ### 1. 运行 Demo 或构建库
 
@@ -41,14 +41,14 @@ pnpm build-lib           # 库 -> doodle-dist/
 
 ### 2. 安装并引入 createDoodle
 
-从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：
+从 npm 安装，或使用本地源码（TypeScript）/ 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：
 
 ```js
 npm install @wtsml/doodle openseadragon
 
 import { createDoodle } from "@wtsml/doodle"
-// 或本地源码 / 构建产物
-import { createDoodle } from "./doodle/main.js"
+// 或本地源码（TypeScript）/ 构建产物
+import { createDoodle } from "./doodle/main.ts"
 import { createDoodle } from "./doodle-dist/doodle.min.js"
 ```
 
@@ -307,20 +307,22 @@ Doodle 默认按需渲染，并按数据规模自动调节质量；以下默认�
 
 ## 测试与验证
 
-仓库提供点云数据层的 Node 自检与 TypeScript 类型声明检查，修改后可快速回归核心数据逻辑与公开类型。
+仓库提供点云数据层的 Node 自检、公开类型声明检查与全量类型检查；源码与演示站均为 TypeScript，修改后可快速回归核心数据逻辑与公开类型。
 
 ### 本地复跑
 
 ```bash
 pnpm test
+pnpm typecheck
 
 # 也可单独执行
-node doodle/tests/point-cloud.test.mjs
+node doodle/tests/point-cloud.test.ts
 pnpm test:types
 ```
 
-- point-cloud.test.mjs 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。
+- point-cloud.test.ts 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。
 - tsconfig.types.json 对 doodle/tests/types.test.ts 做严格模式检查，覆盖配置项、标注 / 点云 API、查询与事件回调签名。
+- pnpm typecheck 使用 vue-tsc 检查库、Vue 组件模板、演示站与脚本；库构建先执行 tsc -p tsconfig.lib.json 生成 .build-lib/，再由 Rollup 打包到 doodle-dist/。
 - 渲染正确性与性能验证不在仓库内提供现成脚本，集成后可结合浏览器 DevTools 与 getStats() 自行验证。
 
 ## 限制与注意事项

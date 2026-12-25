@@ -1,6 +1,16 @@
 // 获取形状边界
-export const getBounds = (shape, doodle) => {
-  const shapeTypeGetBoundsFuncMap = {
+import type { DoodleShape, DoodleShapeId, DoodleTools } from "./types.ts"
+
+export interface ShapeBounds {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  id: DoodleShapeId
+}
+
+export const getBounds = (shape: DoodleShape, doodle: { tools: DoodleTools }): ShapeBounds => {
+  const shapeTypeGetBoundsFuncMap: Record<string, (shape: DoodleShape) => ShapeBounds> = {
     // 矩形
     [doodle.tools.rect]: (shape) => {
       return {
@@ -87,7 +97,7 @@ export const getBounds = (shape, doodle) => {
 }
 
 // 获取多边形边界
-export const getPolygonBounds = (pos) => {
+export const getPolygonBounds = (pos: number[]): { minX: number; minY: number; maxX: number; maxY: number } => {
   const xMap = pos.filter((item, i) => i % 2 === 0)
   const yMap = pos.filter((item, i) => i % 2 !== 0)
   return {

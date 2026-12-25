@@ -13,22 +13,50 @@ import osd from "openseadragon"
 import RBush from "rbush"
 import _ from "lodash"
 
-import { cameraFromOsd, cssToWorld, effectiveDpr, getImageSize, getViewSize } from "./camera.js"
-import { getBounds } from "./bounds.js"
-import { generateAnchors, getHoverAnchor, getHoverShape } from "./geometry.js"
-import { handleMouseDown, handleMouseUp, handleMouseMove } from "./mouse-handler.js"
+import { cameraFromOsd, cssToWorld, effectiveDpr, getImageSize, getViewSize } from "./camera.ts"
+import { getBounds } from "./bounds.ts"
+import { generateAnchors, getHoverAnchor, getHoverShape } from "./geometry.ts"
+import { handleMouseDown, handleMouseUp, handleMouseMove } from "./mouse-handler.ts"
 import {
   buildPointCloud,
   filterPointCloud,
   getPointCloudCategories,
   queryPointCloud as queryPointCloudData,
-} from "./point-cloud.js"
-import { PointCloudRenderer } from "./point-renderer.js"
-import { PointCloudWorkerClient } from "./point-cloud-worker-client.js"
-import { ShapeRenderer } from "./shape-renderer.js"
-import { EditOverlay } from "./overlay.js"
+} from "./point-cloud.ts"
+import { PointCloudRenderer } from "./point-renderer.ts"
+import { PointCloudWorkerClient } from "./point-cloud-worker-client.ts"
+import { ShapeRenderer } from "./shape-renderer.ts"
+import { EditOverlay } from "./overlay.ts"
+import type {
+  DoodleOptions,
+  DoodleShape,
+  DoodleShapeId,
+  DoodleTool,
+  DoodleTools,
+  DoodleStrokeStyle,
+  DoodleStrokeStyleInput,
+  DoodleStrokeJoin,
+  DoodleStrokeCap,
+  DoodleWorldRect,
+  DoodlePoint2D,
+  DoodlePointCloudInfo,
+  DoodlePointCloudProgress,
+  DoodleSetPointCloudOptions,
+  DoodleSetPointCloudFilterOptions,
+  DoodlePointCloudFilter,
+  DoodlePointCloudCategory,
+  DoodlePointCloudCategoryInput,
+  DoodlePointCloudFilterInput,
+  DoodlePointCloudQuery,
+  DoodlePointCloudQueryResult,
+  DoodlePointHit,
+  DoodleStats,
+  DoodleRenderStats,
+  DoodlePointCloudInput,
+  DoodlePointCloudMode,
+} from "./types.ts"
 
-const TOOLS = {
+const TOOLS: DoodleTools = {
   move: "move",
   rect: "rect",
   polygon: "polygon",
@@ -85,62 +113,101 @@ const DEFAULTS = {
   shapeSettleMs: 180,
 }
 
+interface PointCloudFilterState {
+  key: string
+  categories: number[]
+  count: number
+}
+
+interface PointCloudDatasetMeta {
+  total?: number
+  buildMs?: number | null
+  worker?: boolean
+}
+
+interface CloudPressState {
+  index: number
+  x: number
+  y: number
+  world: DoodlePointHit
+}
+
 export class Doodle {
-  tools = { ...TOOLS }
-  conf = { ...DEFAULTS }
+  tools: DoodleTools = { ...TOOLS }
+  conf: DoodleOptions = { ...DEFAULTS }
 
   // ----- public v1-compatible state -------------------------------------
-  viewer = null
-  shapes = []
-  bounds = null
-  anchors = []
-  tempShape = null
-  hoverShape = null
-  hoverAnchor = null
-  hoverCloudPoint = null
-  mode = TOOLS.move
-  readonly = false
-  scale = 1
-  translate = { x: 0, y: 0 }
-  strokeWidth = 2
-  strokeJoin = "miter"
-  strokeCap = "butt"
-  miterLimit = 10
-  defaultColor = "#FF0000"
-  brushColor = "#FF0000"
-  hitRadius = 5
-  anchorRadius = 5
-  pointRadius = 6
-  mouse = { x: 0, y: 0, dx: 0, dy: 0, isPressed: false }
+  viewer: any = null
+  shapes: DoodleShape[] = []
+  bounds: any = null
+  anchors: DoodlePoint2D[] = []
+  tempShape: DoodleShape | null = null
+  hoverShape: DoodleShape | null = null
+  hoverAnchor: DoodlePoint2D | null = null
+  hoverCloudPoint: DoodlePointHit | null = null
+  mode: DoodleTool = TOOLS.move
+  readonly: boolean = false
+  scale: number = 1
+  translate: { x: number; y: number } = { x: 0, y: 0 }
+  strokeWidth: number = 2
+  strokeJoin: DoodleStrokeJoin = "miter"
+  strokeCap: DoodleStrokeCap = "butt"
+  miterLimit: number = 10
+  defaultColor: string = "#FF0000"
+  brushColor: string = "#FF0000"
+  hitRadius: number = 5
+  anchorRadius: number = 5
+  pointRadius: number = 6
+  mouse: { x: number; y: number; dx: number; dy: number; isPressed: boolean } = { x: 0, y: 0, dx: 0, dy: 0, isPressed: false }
 
   // ----- internals ------------------------------------------------------
-  _shapeById = new Map()
-  _tagShapes = []
-  _nextShapeId = 1
-  _hiddenId = null
-  _cloudHoverKey = -2
-  _cloudPress = null
-  _renderQueued = 0
-  _destroyed = false
-  _rendering = false
-  _renderAgain = false
-  _lastRender = null
-  _renderErrors = 0
-  shapeDpr = 1
-  _shapeDprMode = "full"
-  _shapeSettleTimer = 0
-  _lastViewportCamKey = ""
-  pointCloudBaseDataset = null
-  pointCloudDataset = null
-  pointCloudFilter = null
-  lastPointCloudProgress = null
-  _pointWorker = null
-  _pointWorkerBase = false
-  _pointLoadToken = 0
-  _pointFilterToken = 0
-  _filterCache = new Map()
+  _shapeById: Map<DoodleShapeId, DoodleShape> = new Map()
+  _tagShapes: DoodleShape[] = []
+  _nextShapeId: number = 1
+  _hiddenId: DoodleShapeId | null = null
+  _cloudHoverKey: number = -2
+  _cloudPress: CloudPressState | null = null
+  _renderQueued: number = 0
+  _destroyed: boolean = false
+  _rendering: boolean = false
+  _renderAgain: boolean = false
+  _lastRender: DoodleRenderStats | null = null
+  _renderErrors: number = 0
+  shapeDpr: number = 1
+  _shapeDprMode: "full" | "interaction" = "full"
+  _shapeSettleTimer: ReturnType<typeof setTimeout> | 0 = 0
+  _lastViewportCamKey: string = ""
+  pointCloudBaseDataset: any = null
+  pointCloudDataset: any = null
+  pointCloudFilter: PointCloudFilterState | null = null
+  lastPointCloudProgress: DoodlePointCloudProgress | null = null
+  _pointWorker: PointCloudWorkerClient | null = null
+  _pointWorkerBase: boolean = false
+  _pointLoadToken: number = 0
+  _pointFilterToken: number = 0
+  _filterCache: Map<string, any> = new Map()
 
-  constructor(conf) {
+  // ----- lazily wired by the constructor / lifecycle methods ------------
+  declare _pointCanvas: HTMLCanvasElement | null
+  declare _shapeCanvas: HTMLCanvasElement | null
+  declare _overlayCanvas: HTMLCanvasElement | null
+  declare shapeRenderer: ShapeRenderer
+  declare pointRenderer: PointCloudRenderer
+  declare overlay: EditOverlay
+  declare camera: ReturnType<typeof cameraFromOsd> | null
+  declare cssW: number
+  declare cssH: number
+  declare dpr: number
+  declare _onViewport: () => void
+  declare _onViewerResize: () => void
+  declare _onWindowResize: () => void
+  declare _resizeObserver: ResizeObserver | null
+  declare _keyHandler: ((e: any) => void) | null
+  declare _pointCloudInfo: DoodlePointCloudInfo | null
+  /** Drag scratch state owned by mouse-handler (lazy-initialised). */
+  declare _editState: any
+
+  constructor(conf: DoodleOptions) {
     this.conf = { ...this.conf, ...conf }
     this.viewer = this.conf.viewer
     if (!this.viewer) throw new Error("createDoodle: conf.viewer (OpenSeadragon viewer) is required")
@@ -278,13 +345,13 @@ export class Doodle {
     }
   }
 
-  _syncSize() {
+  _syncSize(): void {
     const { cssW, cssH } = getViewSize(this.viewer)
     const dpr = effectiveDpr(this.conf.maxPixelRatio)
     if (cssW !== this.cssW || cssH !== this.cssH || dpr !== this.dpr) this._resize(false)
   }
 
-  _resize(force = false) {
+  _resize(force = false): void {
     const { cssW, cssH } = getViewSize(this.viewer)
     const dpr = effectiveDpr(this.conf.maxPixelRatio)
     if (!cssW || !cssH) return
@@ -338,7 +405,7 @@ export class Doodle {
   }
 
   /** Resize only the editable shape canvas/backing store (point/overlay stay full DPR). */
-  _setShapeDpr(value) {
+  _setShapeDpr(value: number): boolean {
     const next = Math.max(1, Math.min(this.dpr || 1, Number(value) || 1))
     const cw = this.cssW || 1
     const ch = this.cssH || 1
@@ -357,7 +424,7 @@ export class Doodle {
     return changed
   }
 
-  _restoreShapeDpr() {
+  _restoreShapeDpr(): boolean {
     if (this._shapeSettleTimer) {
       clearTimeout(this._shapeSettleTimer)
       this._shapeSettleTimer = 0
@@ -377,7 +444,7 @@ export class Doodle {
     return changed || was !== "full"
   }
 
-  _scheduleShapeSettle() {
+  _scheduleShapeSettle(): void {
     if (this._shapeSettleTimer) clearTimeout(this._shapeSettleTimer)
     const ms = Math.max(30, Number(this.conf.shapeSettleMs) || 180)
     this._shapeSettleTimer = setTimeout(() => {
@@ -390,7 +457,7 @@ export class Doodle {
     }, ms)
   }
 
-  _refreshAdaptiveForDataChange() {
+  _refreshAdaptiveForDataChange(): void {
     if (this._adaptiveShapeEnabled()) {
       if (this._shapeDprMode !== "interaction") {
         this._shapeDprMode = "interaction"
@@ -403,13 +470,13 @@ export class Doodle {
   }
 
   /** Enable/disable adaptive interaction DPR for very large editable scenes. */
-  setAdaptiveShapeDpr(enabled) {
+  setAdaptiveShapeDpr(enabled: boolean): void {
     this.conf.adaptiveShapeDpr = !!enabled
     this._refreshAdaptiveForDataChange()
     this.requestRender()
   }
 
-  _applyView() {
+  _applyView(): ReturnType<typeof cameraFromOsd> | null {
     if (!this.viewer) return null
     if (!this.cssW || !this.cssH) this._resize(false)
     const cam = cameraFromOsd(this.viewer, this.cssW || 1280, this.cssH || 800)
@@ -435,7 +502,7 @@ export class Doodle {
     })
   }
 
-  renderNow(reason = "manual") {
+  renderNow(reason = "manual"): void {
     if (this._destroyed || this._rendering) {
       if (this._rendering) this._renderAgain = true
       return
@@ -497,7 +564,7 @@ export class Doodle {
   }
 
   /** Hidden the committed copy of the currently edited shape; overlay draws temp. */
-  _syncHidden(force = false) {
+  _syncHidden(force = false): void {
     const id = this.tempShape && this.tempShape.id != null ? this.tempShape.id : null
     if (!force && id === this._hiddenId) return
     if (this._hiddenId != null) this.shapeRenderer?.setHidden(this._hiddenId, false)
@@ -505,7 +572,7 @@ export class Doodle {
     if (id != null) this.shapeRenderer?.setHidden(id, true)
   }
 
-  _applyHiddenTo(id) {
+  _applyHiddenTo(id: DoodleShapeId | null): void {
     // After add/update of the edited shape, re-apply hidden state to the new
     // GPU record (the renderer may reset its flags on update).
     if (this._hiddenId != null && (id == null || id === this._hiddenId)) {
@@ -516,19 +583,19 @@ export class Doodle {
   // ======================================================================
   // editable shapes (small set) — v1-compatible API
   // ======================================================================
-  _newId() {
+  _newId(): number {
     let id = this._nextShapeId++
     while (this._shapeById.has(id)) id = this._nextShapeId++
     return id
   }
 
-  _noteId(id) {
+  _noteId(id: any): void {
     if (typeof id === "number" && Number.isFinite(id) && id >= this._nextShapeId) {
       this._nextShapeId = Math.floor(id) + 1
     }
   }
 
-  _prepareShape(raw) {
+  _prepareShape(raw: DoodleShape): DoodleShape {
     const shape = _.cloneDeep(raw)
     if (shape.id == null) shape.id = this._newId()
     this._noteId(shape.id)
@@ -536,9 +603,9 @@ export class Doodle {
     return shape
   }
 
-  addShapes(shapes) {
+  addShapes(shapes: DoodleShape[]): void {
     if (!Array.isArray(shapes) || !shapes.length) return
-    const prepared = []
+    const prepared: DoodleShape[] = []
     for (const raw of shapes) {
       if (!raw) continue
       const shape = this._prepareShape(raw)
@@ -560,19 +627,19 @@ export class Doodle {
     this.requestRender()
   }
 
-  addShape(shape) {
+  addShape(shape: DoodleShape): void {
     this.addShapes([shape])
   }
 
-  removeShapes(shapes) {
+  removeShapes(shapes: Array<DoodleShape | DoodleShapeId>): void {
     if (!Array.isArray(shapes) || !shapes.length) return
-    const ids = new Set()
+    const ids = new Set<DoodleShapeId>()
     for (const s of shapes) {
       if (s == null) continue
       ids.add(typeof s === "object" ? s.id : s)
     }
     if (!ids.size) return
-    const removed = []
+    const removed: DoodleShape[] = []
     for (const id of ids) {
       const old = this._shapeById.get(id)
       if (!old) continue
@@ -593,11 +660,11 @@ export class Doodle {
     this.requestRender()
   }
 
-  removeShape(shape) {
+  removeShape(shape: DoodleShape | DoodleShapeId): void {
     this.removeShapes([shape])
   }
 
-  updateShapes(shapes) {
+  updateShapes(shapes: DoodleShape[]): void {
     if (!Array.isArray(shapes) || !shapes.length) return
     for (const raw of shapes) {
       if (!raw) continue
@@ -628,20 +695,20 @@ export class Doodle {
     this.requestRender()
   }
 
-  updateShape(shape) {
+  updateShape(shape: DoodleShape): void {
     this.updateShapes([shape])
   }
 
-  getShapes() {
+  getShapes(): DoodleShape[] {
     return _.cloneDeep(this.shapes)
   }
 
-  getShapeById(id) {
+  getShapeById(id: DoodleShapeId): DoodleShape | null {
     const s = this._shapeById.get(id)
     return s ? _.cloneDeep(s) : null
   }
 
-  selectShape(shape) {
+  selectShape(shape?: DoodleShape | null): void {
     if (!shape) return
     this.tempShape = _.cloneDeep(shape)
     generateAnchors(this)
@@ -649,7 +716,7 @@ export class Doodle {
     this.requestRender()
   }
 
-  cancelSelectShape() {
+  cancelSelectShape(): void {
     const originalShape = this.tempShape
       ? this.shapes.find((item) => item.id === this.tempShape.id)
       : null
@@ -660,7 +727,7 @@ export class Doodle {
     this.requestRender()
   }
 
-  clear() {
+  clear(): void {
     // v1-compatible: clears editable shapes only. The read-only cloud is a
     // separate bulk data set; use clearPointCloud() or clearAll() for both.
     this.tempShape = null
@@ -678,12 +745,12 @@ export class Doodle {
     this.requestRender()
   }
 
-  clearAll() {
+  clearAll(): void {
     this.clear()
     this.clearPointCloud()
   }
 
-  clearShapes() {
+  clearShapes(): void {
     this.tempShape = null
     this.hoverShape = null
     this.hoverAnchor = null
@@ -701,7 +768,7 @@ export class Doodle {
   // ======================================================================
   // read-only point cloud (bulk API)
   // ======================================================================
-  _pointBuildOpts(options = {}) {
+  _pointBuildOpts(options: DoodleSetPointCloudOptions = {}): Record<string, any> {
     const { onProgress, signal, buildOptions, worker, workerFactory, ...rest } = options || {}
     const { width, height } = getImageSize(this.viewer)
     return {
@@ -713,12 +780,12 @@ export class Doodle {
     }
   }
 
-  _pointProgressReporter(kind, token, userCb) {
-    return (ev) => {
+  _pointProgressReporter(kind: "build" | "filter", token: number, userCb?: ((event: DoodlePointCloudProgress) => void) | null) {
+    return (ev: any) => {
       if (!ev) return
       if (kind === "build" && token !== this._pointLoadToken) return
       if (kind === "filter" && token !== this._pointFilterToken) return
-      const e = { kind, ...ev }
+      const e: DoodlePointCloudProgress = { kind, ...ev }
       this.lastPointCloudProgress = e
       try {
         userCb?.(e)
@@ -760,7 +827,7 @@ export class Doodle {
     }
   }
 
-  _applyPointDataset(dataset, meta = {}) {
+  _applyPointDataset(dataset: any, meta: PointCloudDatasetMeta = {}): DoodlePointCloudInfo {
     const upload = this.pointRenderer.setDataset(dataset)
     const uploadMs = typeof upload === "number" ? upload : upload?.uploadMs ?? null
     this.pointCloudDataset = dataset
@@ -793,8 +860,11 @@ export class Doodle {
   }
 
   /** Synchronous point-cloud build (small data). Blocks the main thread ~0.3s for 1M. */
-  setPointCloud(input, options = {}) {
-    if (input == null) return this.clearPointCloud()
+  setPointCloud(input: DoodlePointCloudInput | null, options: DoodleSetPointCloudOptions = {}): DoodlePointCloudInfo | null | undefined {
+    if (input == null) {
+      this.clearPointCloud()
+      return
+    }
     const token = ++this._pointLoadToken
     this._pointFilterToken++
     const progress = this._pointProgressReporter("build", token, options.onProgress)
@@ -820,8 +890,11 @@ export class Doodle {
    * the main thread responsive (~300ms build happens off-thread) and reports
    * progress 0..1. Falls back to the synchronous build when Worker is disabled.
    */
-  async setPointCloudAsync(input, options = {}) {
-    if (input == null) return this.clearPointCloud()
+  async setPointCloudAsync(input: DoodlePointCloudInput | null, options: DoodleSetPointCloudOptions = {}): Promise<DoodlePointCloudInfo | null | undefined> {
+    if (input == null) {
+      this.clearPointCloud()
+      return
+    }
     const token = ++this._pointLoadToken
     this._pointFilterToken++
     const progress = this._pointProgressReporter("build", token, options.onProgress)
@@ -864,15 +937,15 @@ export class Doodle {
   }
 
   /** Alias with a more explicit name (synchronous). */
-  loadPointCloud(input, options = {}) {
+  loadPointCloud(input: DoodlePointCloudInput | null, options: DoodleSetPointCloudOptions = {}) {
     return this.setPointCloud(input, options)
   }
 
-  loadPointCloudAsync(input, options = {}) {
+  loadPointCloudAsync(input: DoodlePointCloudInput | null, options: DoodleSetPointCloudOptions = {}) {
     return this.setPointCloudAsync(input, options)
   }
 
-  clearPointCloud() {
+  clearPointCloud(): void {
     this._pointLoadToken++
     this._pointFilterToken++
     this._filterCache.clear()
@@ -889,7 +962,7 @@ export class Doodle {
     this.requestRender()
   }
 
-  getPointCloudInfo() {
+  getPointCloudInfo(): DoodlePointCloudInfo {
     return {
       ...(this._pointCloudInfo || null),
       baseCount: this.pointCloudBaseDataset?.n ?? 0,
@@ -899,7 +972,7 @@ export class Doodle {
   }
 
   /** Palette bins of the base tree: [{index, color, hex, count, key, other?}]; index maps to exact.cats. */
-  getPointCloudCategories() {
+  getPointCloudCategories(): DoodlePointCloudCategory[] {
     const ds = this.pointCloudBaseDataset || this.pointCloudDataset
     if (!ds) return []
     try {
@@ -909,7 +982,7 @@ export class Doodle {
     }
   }
 
-  getPointCloudFilter() {
+  getPointCloudFilter(): DoodlePointCloudFilter | null {
     if (!this.pointCloudFilter) return null
     return {
       categories: this.pointCloudFilter.categories.slice(),
@@ -918,7 +991,7 @@ export class Doodle {
     }
   }
 
-  _resolvePointCategories(raw) {
+  _resolvePointCategories(raw: any): number[] | null {
     const all = this.getPointCloudCategories()
     if (!all.length) return []
     if (raw == null) return null
@@ -926,12 +999,12 @@ export class Doodle {
     if (arr == null) return null
     if (arr.length === 0) return []
     const byIndex = new Set(all.map((c) => c.index))
-    const byHex = new Map()
+    const byHex = new Map<string, number>()
     for (const c of all) {
       if (c.hex) byHex.set(String(c.hex).toLowerCase(), c.index)
       if (c.color && typeof c.color === "string") byHex.set(c.color.toLowerCase(), c.index)
     }
-    const out = new Set()
+    const out = new Set<number>()
     for (const v of arr) {
       if (typeof v === "number" && byIndex.has(v)) out.add(v)
       else if (typeof v === "string") {
@@ -955,10 +1028,13 @@ export class Doodle {
    * Worker when available (chunked/async) and caches recent selections.
    * Resolves to the active point-cloud info.
    */
-  async setPointCloudFilter(filter = null, options = {}) {
+  async setPointCloudFilter(
+    filter: DoodlePointCloudFilterInput | DoodlePointCloudCategoryInput[] | DoodlePointCloudCategoryInput | null = null,
+    options: DoodleSetPointCloudFilterOptions = {},
+  ): Promise<DoodlePointCloudInfo | null> {
     const base = this.pointCloudBaseDataset
     if (!base) return null
-    const rawCats = filter == null ? null : Array.isArray(filter) ? filter : (filter.categories ?? null)
+    const rawCats = filter == null ? null : Array.isArray(filter) ? filter : ((filter as any).categories ?? null)
     const selected = this._resolvePointCategories(rawCats)
     const token = ++this._pointFilterToken
     const progress = this._pointProgressReporter("filter", token, options.onProgress)
@@ -1022,7 +1098,7 @@ export class Doodle {
     return info
   }
 
-  clearPointCloudFilter() {
+  clearPointCloudFilter(): Promise<DoodlePointCloudInfo | null> {
     return this.setPointCloudFilter(null)
   }
 
@@ -1033,7 +1109,7 @@ export class Doodle {
    * points, categories, tookMs,...}. `where(pointInfo)` can test arbitrary
    * properties (x, y, r/g/b/a, category, sourceIndex,...).
    */
-  queryPointCloud(query = {}) {
+  queryPointCloud(query: DoodlePointCloudQuery = {}): DoodlePointCloudQueryResult | null {
     const { visibleOnly = false, ...rest } = query || {}
     const ds = visibleOnly ? this.pointCloudDataset : this.pointCloudBaseDataset || this.pointCloudDataset
     if (!ds) return null
@@ -1041,37 +1117,37 @@ export class Doodle {
     return queryPointCloudData(ds, rest)
   }
 
-  setPointCloudMode(mode) {
+  setPointCloudMode(mode: DoodlePointCloudMode): void {
     this.pointRenderer?.setMode?.(mode)
     this.requestRender()
   }
 
-  setPointCloudPointSize(px) {
+  setPointCloudPointSize(px: number): void {
     this.conf.pointCloudPointSize = px
     this.pointRenderer?.setPointSize?.(px)
     this.requestRender()
   }
 
-  setPointCloudDensity(enabled) {
+  setPointCloudDensity(enabled: boolean): void {
     this.conf.pointCloudDensity = !!enabled
     this.pointRenderer?.setDensity?.(!!enabled)
     this.requestRender()
   }
 
-  setPointCloudLodThreshold(px) {
+  setPointCloudLodThreshold(px: number): void {
     this.conf.pointCloudLodThreshold = px
     this.pointRenderer?.setLodThreshold?.(px)
     this.requestRender()
   }
 
   /** CSS-pixel hit test against the read-only cloud. Returns point info or null. */
-  pickPointCloud(cssX, cssY, hitRadiusCss = this.conf.pointCloudHitRadius) {
+  pickPointCloud(cssX: number, cssY: number, hitRadiusCss = this.conf.pointCloudHitRadius): DoodlePointHit | null {
     if (!this.pointCloudDataset || !this.pointRenderer) return null
     const hit = this.pointRenderer.pick?.(cssX, cssY, hitRadiusCss)
     return hit || null
   }
 
-  _updateCloudHover(force = false) {
+  _updateCloudHover(force = false): void {
     let hit = null
     if (
       this.pointCloudDataset &&
@@ -1092,7 +1168,7 @@ export class Doodle {
   // ======================================================================
   // mouse / keyboard
   // ======================================================================
-  _eventCss(e) {
+  _eventCss(e: any) {
     if (e && e.position && Number.isFinite(e.position.x)) return { x: e.position.x, y: e.position.y }
     return { x: e?.offsetX ?? 0, y: e?.offsetY ?? 0 }
   }
@@ -1191,7 +1267,7 @@ export class Doodle {
     }
   }
 
-  listenKeyboard() {
+  listenKeyboard(): void {
     this._keyHandler = (e) => {
       const tag = e?.target?.tagName
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e?.target?.isContentEditable) return
@@ -1207,7 +1283,7 @@ export class Doodle {
   // ======================================================================
   // misc v1-compatible methods
   // ======================================================================
-  setMode(mode) {
+  setMode(mode: DoodleTool): void {
     this.mode = mode
     this.setPan(mode === this.tools.move)
     this.cancelSelectShape()
@@ -1218,20 +1294,20 @@ export class Doodle {
     this.requestRender()
   }
 
-  setPan(pan) {
+  setPan(pan: boolean): void {
     this.viewer.panHorizontal = pan
     this.viewer.panVertical = pan
   }
 
-  setDefaultColor(color) {
+  setDefaultColor(color: string): void {
     this.defaultColor = color
   }
 
-  setBrushColor(color) {
+  setBrushColor(color: string): void {
     this.brushColor = color
   }
 
-  setReadOnly(readonly) {
+  setReadOnly(readonly: boolean): void {
     this.readonly = readonly
     if (this.readonly) this.cancelSelectShape()
     this.hoverShape = null
@@ -1240,7 +1316,7 @@ export class Doodle {
     this.requestRender()
   }
 
-  setStrokeWidth(px) {
+  setStrokeWidth(px: number): void {
     this.strokeWidth = px
     this.shapeRenderer?.setStrokeWidth?.(px)
     this.requestRender()
@@ -1251,7 +1327,7 @@ export class Doodle {
    * v1/Pixi. `join` may be 'miter' | 'bevel' | 'round'; `cap` 'butt' | 'round'.
    * Temp/hover previews in the Canvas2D overlay follow the same style.
    */
-  setStrokeStyle(style = {}) {
+  setStrokeStyle(style: DoodleStrokeStyleInput = {}): void {
     const join = style.join === "round" || style.join === "bevel" ? style.join : style.join === "miter" ? "miter" : this.strokeJoin
     const cap = style.cap === "round" ? "round" : style.cap === "butt" ? "butt" : this.strokeCap
     const limitRaw = Number(style.miterLimit)
@@ -1262,17 +1338,17 @@ export class Doodle {
     this.requestRender()
   }
 
-  getStrokeStyle() {
+  getStrokeStyle(): DoodleStrokeStyle {
     return { join: this.strokeJoin, cap: this.strokeCap, miterLimit: this.miterLimit }
   }
 
-  setPointRadius(px) {
+  setPointRadius(px: number): void {
     this.pointRadius = px
     this.shapeRenderer?.setPointRadius?.(px)
     this.requestRender()
   }
 
-  getScale() {
+  getScale(): number {
     if (this.camera?.scale) return this.camera.scale
     const viewer = this.viewer
     const containerWidth = viewer.viewport.getContainerSize().x
@@ -1280,14 +1356,14 @@ export class Doodle {
     return (zoom * containerWidth) / viewer.world.getContentFactor()
   }
 
-  getHomeScale() {
+  getHomeScale(): number {
     const viewer = this.viewer
     const cw = viewer.viewport.getContainerSize().x
     return (viewer.viewport.getHomeZoom() * cw) / viewer.world.getContentFactor()
   }
 
   /** World/image-pixel AABB of the currently visible CSS viewport (+ optional CSS padding). */
-  getVisibleWorldRect(paddingCss = 0) {
+  getVisibleWorldRect(paddingCss = 0): DoodleWorldRect | null {
     const cam = this.camera || this._applyView()
     if (!cam) return null
     const pad = Number.isFinite(Number(paddingCss)) ? Number(paddingCss) : 0
@@ -1312,7 +1388,7 @@ export class Doodle {
     return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
   }
 
-  correctionTempShapeBounds = (shape) => {
+  correctionTempShapeBounds = (shape: DoodleShape | null): void => {
     if (!shape) return
     this.bounds.remove(getBounds(shape, this), (a, b) => a.id === b.id)
     this.bounds.insert(getBounds(shape, this))
@@ -1322,12 +1398,12 @@ export class Doodle {
   // committed shape layer; there is no separate point mesh rebuild anymore.
   generatePoints() {}
 
-  getShapeCenter(shape) {
+  getShapeCenter(shape: DoodleShape): DoodlePoint2D {
     const { maxX, minX, maxY, minY } = getBounds(shape, this)
     return { x: (maxX + minX) / 2, y: (maxY + minY) / 2 }
   }
 
-  moveToShape(shape = null, immediately = false) {
+  moveToShape(shape: DoodleShape | null = null, immediately = false): void {
     if (!shape) return
     if (shape.id === this.tempShape?.id) shape = this.tempShape
     const viewport = this.viewer.viewport
@@ -1336,7 +1412,7 @@ export class Doodle {
     viewport.panTo(osdPoint, immediately)
   }
 
-  updateCursor() {
+  updateCursor(): void {
     let cursor = "default"
     if (this.mode !== this.tools.move) cursor = "crosshair"
     else if (this.hoverAnchor) cursor = "pointer"
@@ -1349,7 +1425,7 @@ export class Doodle {
   }
 
   /** Combined runtime stats for demos / acceptance tests. */
-  getStats() {
+  getStats(): DoodleStats {
     return {
       shapeCount: this.shapes.length,
       pointCloudCount: this._pointCloudInfo?.count ?? 0,
@@ -1386,12 +1462,12 @@ export class Doodle {
     }
   }
 
-  parseColor(color) {
+  parseColor(color: string | number): number {
     if (typeof color === "number") return color
     return parseInt(String(color).replace("#", "0x"), 16)
   }
 
-  destroy() {
+  destroy(): void {
     if (this._destroyed) return
     this._destroyed = true
     if (this._shapeSettleTimer) {

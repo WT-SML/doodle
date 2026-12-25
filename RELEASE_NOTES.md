@@ -37,6 +37,7 @@ npm install @wtsml/doodle openseadragon
 - 发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js + point-cloud-worker.js。
 - 提供中文 / 英文 README、MIT LICENSE 与第三方许可声明。
 - 提供完整 TypeScript 类型声明（index.d.ts），支持 IDE 类型提示与自动补全。
+- 源码与演示站全量迁移到 TypeScript（`doodle/*.ts`、Vue `<script setup lang="ts">`），`pnpm typecheck` 覆盖库、模板与脚本。
 
 ## 修复
 

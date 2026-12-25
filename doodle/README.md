@@ -6,22 +6,24 @@
 
 | 文件 | 责任 | 依赖 |
 | --- | --- | --- |
-| `camera.js` | OSD viewport → 图像像素 → CSS 的 2×2 仿射 + 平移；`worldToCss`/`cssToWorld`/`cameraToMat3`/`effectiveDpr`/`getImageSize`/`getViewSize` | `openseadragon` |
-| `color.js` | `#rgb/#rrggbb/#rrggbbaa/0xRRGGBB/[r,g,b,a]` → RGBA；`packRgba/unpackRgba` | — |
-| `point-cloud.js` | 只读点云 CPU 数据层：输入归一化、bounds、调色板/top-K、tile 排序、LOD 聚合、CSR hit index、`pickPoint`、`exact.cats`、`getPointCloudCategories`、`filterPointCloud`、`queryPointCloud`、`onProgress`。无 DOM/GL | `color.js` |
-| `point-cloud-worker.js` | module Worker：分块接收 build 输入并组装；保留 base dataset；按 `filter` 消息在 worker 内构建子集；`clear`/`cancel`；进度消息 | `point-cloud.js` |
-| `point-cloud-worker-client.js` | `PointCloudWorkerClient`：chunked build 进度 0→1、filter、clear/dispose/abort、默认 `new Worker(new URL('./point-cloud-worker.js', import.meta.url),{type:'module'})`、可注入 `workerFactory`、无 Worker/失败时主线程回退 | `point-cloud.js` |
-| `point-renderer.js` | `PointCloudRenderer`：WebGL2 instanced SDF 圆点 + chunk culling + auto/exact 选层 + 迟滞 + hover/selection 环 + context loss 恢复 | `camera.js` |
-| `shape-renderer.js` | `ShapeRenderer`：committed 可编辑形状 WebGL2 层；24B primitives（1 instanced draw）；30B path edge+join 实例层（恒 1 draw）；**默认 miter/butt** + bevel/round；一般仿射 SDF；GPU 视口 culling；hidden/增量；context loss 恢复 | `color.js`, `shape-utils.js` |
-| `shape-utils.js` | shape → primitive 实例 / path edge+join 实例数组；仿射 inverse、stroke style 归一化、camera/view bounds/bbox 等纯函数 | `color.js` |
-| `overlay.js` | `EditOverlay`：DPR Canvas2D；temp / hover / anchors / cloud ring；arrow 路径 | `geometric`, `color.js` |
-| `mouse-handler.js` | 10 种工具的编辑状态机（numeric id、`_shapeById`、实例级 `_editState`、长按释放提交） | `geometry.js`, `lodash` |
-| `geometry.js` | 命中检测、锚点生成、hoverShape/hoverAnchor；用 `_shapeById` 替代 O(N) 扫描 | `bounds.js`, `geometric` |
-| `bounds.js` | 各 shape 的 AABB | `geometric` |
-| `doodle.js` | Facade：三层 canvas、OSD 事件、按需渲染、公开 API、只读云同步/异步 API、Worker/filter/query、hover/click 回调、自适应 shape DPR、统计 | 以上全部 + `rbush`, `lodash` |
-| `create-doodle.js` / `main.js` | 工厂与导出 | `doodle.js` |
+| `camera.ts` | OSD viewport → 图像像素 → CSS 的 2×2 仿射 + 平移；`worldToCss`/`cssToWorld`/`cameraToMat3`/`effectiveDpr`/`getImageSize`/`getViewSize` | `openseadragon` |
+| `color.ts` | `#rgb/#rrggbb/#rrggbbaa/0xRRGGBB/[r,g,b,a]` → RGBA；`packRgba/unpackRgba` | — |
+| `point-cloud.ts` | 只读点云 CPU 数据层：输入归一化、bounds、调色板/top-K、tile 排序、LOD 聚合、CSR hit index、`pickPoint`、`exact.cats`、`getPointCloudCategories`、`filterPointCloud`、`queryPointCloud`、`onProgress`。无 DOM/GL | `color.ts` |
+| `point-cloud-worker.ts` | module Worker：分块接收 build 输入并组装；保留 base dataset；按 `filter` 消息在 worker 内构建子集；`clear`/`cancel`；进度消息 | `point-cloud.ts` |
+| `point-cloud-worker-client.ts` | `PointCloudWorkerClient`：chunked build 进度 0→1、filter、clear/dispose/abort、默认 `new Worker(new URL('./point-cloud-worker.js', import.meta.url),{type:'module'})`、可注入 `workerFactory`、无 Worker/失败时主线程回退 | `point-cloud.ts` |
+| `point-renderer.ts` | `PointCloudRenderer`：WebGL2 instanced SDF 圆点 + chunk culling + auto/exact 选层 + 迟滞 + hover/selection 环 + context loss 恢复 | `camera.ts` |
+| `shape-renderer.ts` | `ShapeRenderer`：committed 可编辑形状 WebGL2 层；24B primitives（1 instanced draw）；30B path edge+join 实例层（恒 1 draw）；**默认 miter/butt** + bevel/round；一般仿射 SDF；GPU 视口 culling；hidden/增量；context loss 恢复 | `color.ts`, `shape-utils.ts` |
+| `shape-utils.ts` | shape → primitive 实例 / path edge+join 实例数组；仿射 inverse、stroke style 归一化、camera/view bounds/bbox 等纯函数 | `color.ts` |
+| `overlay.ts` | `EditOverlay`：DPR Canvas2D；temp / hover / anchors / cloud ring；arrow 路径 | `geometric`, `color.ts` |
+| `mouse-handler.ts` | 10 种工具的编辑状态机（numeric id、`_shapeById`、实例级 `_editState`、长按释放提交） | `geometry.ts`, `lodash` |
+| `geometry.ts` | 命中检测、锚点生成、hoverShape/hoverAnchor；用 `_shapeById` 替代 O(N) 扫描 | `bounds.ts`, `geometric` |
+| `bounds.ts` | 各 shape 的 AABB | `geometric` |
+| `doodle.ts` | Facade：三层 canvas、OSD 事件、按需渲染、公开 API、只读云同步/异步 API、Worker/filter/query、hover/click 回调、自适应 shape DPR、统计 | 以上全部 + `rbush`, `lodash` |
+| `create-doodle.ts` / `main.ts` | 工厂与导出 | `doodle.ts` |
 
 不依赖 `uuid`、`pixi.js`、`@vueuse/core`；构造后不再启动 ticker。
+
+源码全部为 TypeScript（`doodle/*.ts`，演示站 `src/**/*.ts` 与 `<script setup lang="ts">`）。`pnpm build-lib` 先执行 `tsc -p tsconfig.lib.json` 生成 `.build-lib/`，再由 `rollup.config.ts` 打包到 `doodle-dist/`；`pnpm typecheck` 使用 `vue-tsc --noEmit -p tsconfig.json` 检查库、演示站与脚本。
 
 ## 2. 相机
 
@@ -56,7 +58,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 ### 3.3 Worker / 流式加载 / 筛选 / 查询
 
-**Worker 协议**（`point-cloud-worker-client.js` → `point-cloud-worker.js`）：
+**Worker 协议**（`point-cloud-worker-client.ts` → `point-cloud-worker.ts`）：
 
 - `build`：client 按 `chunkBytes`（1 MiB）把 `positions` / `colors` 切片复制后 `postMessage(..., [buffer])` 转移；消息 `build-begin → chunk* → build-commit`；worker 用 `structuredClone` 拼装后 `buildPointCloud`（可 `build-whole` 整包或 `build-begin` 后直接 build）。进度整次操作 `fraction` 0..1 单调：`prepare` 0 → `upload` 0..0.12（client 发送块）→ worker `parse/colors/tileSort/hit/lod/done` 0.12..1。
 - 结果：worker 保留 base dataset；向 main 传 dataset 的 clone（`structuredClone` 后 transfer，不转移 worker 自己的 base）。`filter`：`{categories}` → worker 内 `filterPointCloud(base, cats)`，进度 `prepare → filterSelect → filterSort → filterHit → filterLod → filterDone` 0..1；同样保留 base。`clear` 丢弃 worker base；`cancel` 中断；`dispose` 幂等终止。
@@ -99,7 +101,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 ### 5.1 编辑层实现
 
-- `mouse-handler.js` / `geometry.js` / `bounds.js` 的编辑状态机：
+- `mouse-handler.ts` / `geometry.ts` / `bounds.ts` 的编辑状态机：
   - `uuidv4()` → `doodle._newId()`（9 处）；新 shape 自动 numeric id。
   - `shapes.find` → `getCommittedShape`（只查已提交形状）/ `resolveShape`（tempShape 优先 → `_shapeById` Map → shapes.find fallback）；去掉 `[...shapes]` 复制和线性 find。
   - 模块级拖拽 scratch → 每实例 `doodle._editState`（`tempShape/tempAnchor/tempCurMousePoint/lastMouseDownTimestamp`），多实例隔离。
@@ -107,7 +109,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
   - **长按释放提交**：当 `tempShape.id != null`、`getCommittedShape` 与 temp JSON 不同时：`correctionTempShapeBounds(tempShape)` → `conf.onUpdate(cloneTempShape)` → 保留 temp/选中、`generateAnchors`、清 scratch。整形状/锚点/点拖动都走此路径。
   - `setPan` / `readonly` / `isPolygonToolToStartPointTooClose` / `pointInShape` 等语义保留；geometry 对 `doodle.readonly` 返回 `null`，facade 统一 `|| null`。
   - `mouse-handler` 的 `readonly` shape 行为（`geometry` 中 `ret.readonly` 过滤）保留。
-- `bounds.js` 提供 AABB 计算；`correctionTempShapeBounds` 在拖动中把 RBush 中该 id 的 bounds 更新为 temp 的 AABB；取消时恢复原 shape。
+- `bounds.ts` 提供 AABB 计算；`correctionTempShapeBounds` 在拖动中把 RBush 中该 id 的 bounds 更新为 temp 的 AABB；取消时恢复原 shape。
 
 ### 5.2 `EditOverlay`（Canvas2D）
 
@@ -122,7 +124,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 - 新画 polygon 进行中为开放折线无填充 + 起点锚点。
 - Canvas2D 斜线 / 曲线 AA 不保证逐像素一致；默认 join / cap 为 miter / butt，与 committed 层一致；切 `round/bevel` 时 overlay 也传同值。新画 polygon 不填充。
 
-## 6. Facade 渲染时序（`doodle.js`）
+## 6. Facade 渲染时序（`doodle.ts`）
 
 - 构造：建 3 个 canvas（`data-doodle-layer`: point-cloud / shapes / overlay；`pointer-events:none`；z 1/2/3，叠在 `viewer.canvas` 内）→ 实例化 3 个渲染器 → 绑定 OSD `update-viewport`/`resize` + window resize + ResizeObserver → 鼠标/键盘 → `_resize(true)` → `_applyView()` → `renderNow('init')` → microtask `onLoad`。
 - `update-viewport` → `_syncSize()`（按需 resize）→ `_applyView()` → `renderNow()` **同步** 与 OSD 同帧渲染（原型同款；避免 1 帧延迟）。resize/数据/鼠标 → `requestRender()` rAF 合并；idle 不渲染。
@@ -137,16 +139,18 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 - 键盘：`window keydown` 监听 Delete/Delete code；忽略 INPUT/TEXTAREA/SELECT/contentEditable；有 `tempShape.id` 时回调 `conf.onRemove(clone)`（Delete 键）；`destroy` 移除。
 - **自适应 shape DPR**：`_adaptiveShapeEnabled()` 在 `dpr>1` 且 `shapes.length + lastRender.shapes.pathInstancesTotal/4 ≥ adaptiveShapeDprMinShapes` 时 true。`_onViewport` / 数据变更 → `_shapeDprMode='interaction'`，`_setShapeDpr(adaptiveShapeDprValue)`（仅 shape canvas backing/resize，point/overlay 仍全 DPR）；`_scheduleShapeSettle()` 经 `shapeSettleMs` 后恢复 full DPR 并 `renderNow('shape-settle')`。`_onViewport` 维护 `_lastViewportCamKey`：只有相机真的变化（或当前已 interaction）才重置 settle timer；OSD 相同相机的 tile/update-viewport 不会把已 settle 的 full DPR2 翻回 DPR1，也不会把 settle 拖长（修复前 zoom 后 1.26–1.35s；修复后 pan ~0.15–0.19s / zoom ~0.43–0.57s，QA 仍观察到 zoom 后 8–10 次同相机/视口重绘）。真实 OSD 初始 add 因事件/稳定窗口约 0.3–0.6s；以 `shapeDprMode==='full'` 为准。`setAdaptiveShapeDpr(bool)` 可开关；stats 暴露 `shapeDpr/shapeDprMode/adaptiveShapeDpr`。
 - **点云 facade**：`setPointCloudAsync`（Worker/client + token + 进度 + stale 忽略 + 回退）、`setPointCloud`（同步 API + 进度）、`setPointCloudFilter`（bin index/hex → 子集；worker/main；缓存 LRU；base 恢复）、`getPointCloudCategories`、`queryPointCloud`（可见/筛选 dataset 或 base；where/worldRect）、`getVisibleWorldRect`、`pickPointCloud`（active dataset）、`getPointCloudFilter`、`clearPointCloud`（token/worker clear/cache reset）、`loadPointCloudAsync`。`_pointCloudInfo` 含 count/total/baseCount/buildMs/uploadMs/worker/filter；`_pointProgressReporter` 合并 conf + per-call 回调并带 `kind`。
-- **rollup worker**：`rollup.config.js` 两个 entry：主 bundle + `point-cloud-worker.js`（`doodle-dist/point-cloud-worker.js`，必须随主 bundle 同目录发布）；Vite demo build 自动处理 `new URL('./point-cloud-worker.js', import.meta.url)` worker 资源。
+- **rollup worker**：`rollup.config.ts` 两个 entry：主 bundle + `point-cloud-worker.js`（`doodle-dist/point-cloud-worker.js`，必须随主 bundle 同目录发布）；Vite demo build 自动处理 `new URL('./point-cloud-worker.js', import.meta.url)` worker 资源。
 
 ## 7. 测试脚本
 
 | 命令 | 覆盖 |
 | --- | --- |
-| `node doodle/tests/point-cloud.test.mjs` | 纯 Node 数据层 **13 项**（含 cats / filter / sourceIndex / query / where / histogram） |
+| `node doodle/tests/point-cloud.test.ts` | 纯 Node 数据层 **13 项**（含 cats / filter / sourceIndex / query / where / histogram） |
 | `pnpm test:types` | `tsc -p tsconfig.types.json`：公开类型声明严格检查（配置、标注 / 点云 API、查询与回调） |
+| `pnpm typecheck` | `vue-tsc --noEmit -p tsconfig.json`：库、演示站 / Vue 模板、脚本全量类型检查 |
+| `pnpm build-lib` | `tsc -p tsconfig.lib.json` → `.build-lib/` → `rollup -c` → `doodle-dist/` |
 
-`pnpm test` 依次运行以上两项。渲染层与性能验证在开发阶段完成，仓库内不再附带额外冒烟 / 测试 脚本。
+`pnpm test` 依次运行数据层自检与公开类型声明检查。渲染层与性能验证在开发阶段完成，仓库内不再附带额外冒烟 / 测试脚本。
 
 ## 8. 后续可做（本轮已完成前 4 项，发包未做）
 

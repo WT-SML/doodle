@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue"
 import {
   ChevronDown,
@@ -12,14 +12,16 @@ import {
   Shapes,
   TriangleAlert,
   Zap,
+  type LucideIcon,
 } from "@lucide/vue"
 import InfoLayout from "../components/InfoLayout.vue"
-import { docsContent } from "../content/docs"
+import { docsContent, type DocsContent } from "../content/docs"
 import { uiState } from "../ui-state"
 
-const content = computed(() => docsContent[uiState.lang] || docsContent.zh)
-const sectionIds = ["quickstart", "config", "shapes", "cloud", "events", "performance", "testing", "limits", "faq"]
-const sectionIcons = {
+const content = computed<DocsContent>(() => docsContent[uiState.lang] || docsContent.zh)
+const sectionIds = ["quickstart", "config", "shapes", "cloud", "events", "performance", "testing", "limits", "faq"] as const
+type DocsSectionId = (typeof sectionIds)[number]
+const sectionIcons: Record<DocsSectionId, LucideIcon> = {
   quickstart: Rocket,
   config: Settings2,
   shapes: Shapes,
@@ -30,14 +32,14 @@ const sectionIcons = {
   limits: TriangleAlert,
   faq: HelpCircle,
 }
-const activeId = ref("quickstart")
+const activeId = ref<DocsSectionId>("quickstart")
 
-function scrollTo(id) {
+function scrollTo(id: DocsSectionId): void {
   activeId.value = id
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
 }
-function onScroll() {
-  let current = sectionIds[0]
+function onScroll(): void {
+  let current: DocsSectionId = sectionIds[0]
   for (const id of sectionIds) {
     const el = document.getElementById(id)
     if (el && el.getBoundingClientRect().top <= 108) current = id

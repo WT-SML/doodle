@@ -1,22 +1,33 @@
 import { reactive } from "vue"
-import { translate } from "./i18n"
+import { translate, type Lang, type MessageKey, type MessageParams } from "./i18n"
+
+export type { Lang, MessageKey, MessageParams } from "./i18n"
+
+export type Theme = "dark" | "light"
+export type Page = "home" | "docs" | "changelog"
+
+export interface UiState {
+  theme: Theme
+  lang: Lang
+  page: Page
+}
 
 export const GITHUB_URL = "https://github.com/WT-SML/doodle"
 
 const BASE = import.meta.env.BASE_URL || "/"
 
-function normalizedBase() {
+function normalizedBase(): string {
   return BASE.endsWith("/") ? BASE : BASE + "/"
 }
 
 /** Clean history-mode path for a page, e.g. /doodle/docs. */
-export function routeHref(page) {
+export function routeHref(page?: Page | null): string {
   const base = normalizedBase()
   return !page || page === "home" ? base : `${base}${page}`
 }
 
 /** Returns "home" | "docs" | "changelog" | null for the current pathname. */
-export function pageFromPath(pathname) {
+export function pageFromPath(pathname: string): Page | null {
   const base = normalizedBase()
   let rest = String(pathname || "")
   if (rest.startsWith(base)) rest = rest.slice(base.length)
@@ -29,7 +40,7 @@ export function pageFromPath(pathname) {
   return null
 }
 
-function readStored(key) {
+function readStored(key: string): string | null {
   try {
     return localStorage.getItem(key)
   } catch {
@@ -38,25 +49,25 @@ function readStored(key) {
 }
 
 // Theme always starts dark (not persisted). Language keeps the visitor's last choice.
-export const uiState = reactive({
+export const uiState = reactive<UiState>({
   theme: "dark",
   lang: readStored("doodle-lang") === "en" ? "en" : "zh",
   page: (typeof window !== "undefined" && pageFromPath(window.location.pathname)) || "home",
 })
 
-export function syncPageFromLocation() {
+export function syncPageFromLocation(): void {
   uiState.page = (typeof window !== "undefined" && pageFromPath(window.location.pathname)) || "home"
 }
 
-export function t(key, params) {
+export function t(key: MessageKey, params?: MessageParams): string {
   return translate(uiState.lang, key, params)
 }
 
-export function toggleTheme() {
+export function toggleTheme(): void {
   uiState.theme = uiState.theme === "dark" ? "light" : "dark"
 }
 
-export function setLang(lang) {
+export function setLang(lang: Lang): void {
   if (lang !== "zh" && lang !== "en") return
   uiState.lang = lang
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en"

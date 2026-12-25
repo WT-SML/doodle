@@ -28,7 +28,7 @@ npm install @wtsml/doodle openseadragon
 
 ## Quick start
 
-Install from npm: npm install @wtsml/doodle openseadragon. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).
+Install from npm: npm install @wtsml/doodle openseadragon. The TypeScript source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).
 
 ### 1. Run the demo or build the library
 
@@ -41,14 +41,14 @@ pnpm build-lib           # library -> doodle-dist/
 
 ### 2. Install and import createDoodle
 
-Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):
+Install from npm, or use the local TypeScript source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):
 
 ```js
 npm install @wtsml/doodle openseadragon
 
 import { createDoodle } from "@wtsml/doodle"
-// or local source / build output
-import { createDoodle } from "./doodle/main.js"
+// or local TypeScript source / build output
+import { createDoodle } from "./doodle/main.ts"
 import { createDoodle } from "./doodle-dist/doodle.min.js"
 ```
 
@@ -307,20 +307,22 @@ Doodle renders on demand and tunes quality to data size by default; every defaul
 
 ## Testing and verification
 
-A Node self-check for the point-cloud data layer and a strict TypeScript declaration check are included for quick regression of the core data logic and the public types.
+A Node self-check for the point-cloud data layer, a public declaration check and a full typecheck are included. The library and demo site are written in TypeScript for quick regression of logic and public types.
 
 ### Reproduce locally
 
 ```bash
 pnpm test
+pnpm typecheck
 
 # or run individually
-node doodle/tests/point-cloud.test.mjs
+node doodle/tests/point-cloud.test.ts
 pnpm test:types
 ```
 
-- point-cloud.test.mjs contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.
+- point-cloud.test.ts contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.
 - tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.
+- pnpm typecheck runs vue-tsc across the library, Vue templates, demo site and scripts. The library build compiles with tsc -p tsconfig.lib.json into .build-lib/, then Rollup bundles doodle-dist/.
 - No ready-made rendering or performance harness ships in the repository; after integration, verify with browser DevTools and getStats().
 
 ## Limits and caveats

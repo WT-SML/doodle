@@ -1,4 +1,125 @@
-export const docsContent = {
+import type { Lang } from "../i18n"
+
+export interface DocCodeStep {
+  title: string
+  text?: string
+  code: string
+}
+
+export interface DocTableRow {
+  name: string
+  def: string
+  desc: string
+}
+
+export interface DocEntry {
+  name: string
+  desc: string
+}
+
+export interface DocCard {
+  title: string
+  text: string
+}
+
+export interface DocShapeTypeRow {
+  type: string
+  pos: string
+}
+
+export interface DocFaqItem {
+  q: string
+  a: string
+}
+
+export interface DocsSectionMeta {
+  title: string
+  lead: string
+}
+
+export interface DocsQuickstartSection extends DocsSectionMeta {
+  steps: DocCodeStep[]
+  note: string
+}
+
+export interface DocsConfigSection extends DocsSectionMeta {
+  cols: string[]
+  rows: DocTableRow[]
+  note: string
+}
+
+export interface DocsShapesSection extends DocsSectionMeta {
+  exampleTitle: string
+  example: string
+  typeTitle: string
+  typeCols: string[]
+  types: DocShapeTypeRow[]
+  fieldsTitle: string
+  fields: DocEntry[]
+  methodsTitle: string
+  methods: DocEntry[]
+  notesTitle: string
+  notes: string[]
+}
+
+export interface DocsCloudSection extends DocsSectionMeta {
+  exampleTitle: string
+  example: string
+  inputTitle: string
+  inputs: string[]
+  methodsTitle: string
+  methods: DocEntry[]
+  filterTitle: string
+  filterCode: string
+  queryTitle: string
+  queryCode: string
+  note: string
+  notesTitle: string
+  notes: string[]
+}
+
+export interface DocsEventsSection extends DocsSectionMeta {
+  cols: string[]
+  rows: DocEntry[]
+  note: string
+}
+
+export interface DocsPerformanceSection extends DocsSectionMeta {
+  cards: DocCard[]
+  note: string
+}
+
+export interface DocsTestingSection extends DocsSectionMeta {
+  codeTitle: string
+  code: string
+  notes: string[]
+}
+
+export interface DocsLimitsSection extends DocsSectionMeta {
+  items: DocCard[]
+}
+
+export interface DocsFaqSection {
+  title: string
+  items: DocFaqItem[]
+}
+
+export interface DocsContent {
+  title: string
+  lead: string
+  tocTitle: string
+  quickstart: DocsQuickstartSection
+  config: DocsConfigSection
+  shapes: DocsShapesSection
+  cloud: DocsCloudSection
+  events: DocsEventsSection
+  performance: DocsPerformanceSection
+  testing: DocsTestingSection
+  limits: DocsLimitsSection
+  faq: DocsFaqSection
+}
+
+export const docsContent: Record<Lang, DocsContent> = {
   zh: {
     title: "开发者文档",
     lead: "Doodle 是基于 OpenSeadragon 的 DeepZoom 标注插件。它采用三层 WebGL2 / Canvas2D 渲染，支持点云、LOD、类别筛选与属性查询，同时提供轻量的可编辑标注 API。本页说明如何安装、初始化并调用核心 API。",
@@ -6,7 +127,7 @@ export const docsContent = {
 
     quickstart: {
       title: "快速开始",
-      lead: "从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/，库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。",
+      lead: "从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/（TypeScript），库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。",
       steps: [
         {
           title: "运行 Demo 或构建库",
@@ -14,8 +135,8 @@ export const docsContent = {
         },
         {
           title: "安装并引入 createDoodle",
-          text: "从 npm 安装，或使用本地源码 / 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：",
-          code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// 或本地源码 / 构建产物\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
+          text: "从 npm 安装，或使用本地源码（TypeScript）/ 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：",
+          code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// 或本地源码（TypeScript）/ 构建产物\nimport { createDoodle } from "./doodle/main.ts"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
           title: "准备 OpenSeadragon Viewer",
@@ -204,12 +325,13 @@ export const docsContent = {
 
     testing: {
       title: "测试与验证",
-      lead: "仓库提供点云数据层的 Node 自检与 TypeScript 类型声明检查，修改后可快速回归核心数据逻辑与公开类型。",
+      lead: "仓库提供点云数据层的 Node 自检、公开类型声明检查与全量类型检查；源码与演示站均为 TypeScript，修改后可快速回归核心数据逻辑与公开类型。",
       codeTitle: "本地复跑",
-      code: "pnpm test\n\n# 也可单独执行\nnode doodle/tests/point-cloud.test.mjs\npnpm test:types",
+      code: "pnpm test\npnpm typecheck\n\n# 也可单独执行\nnode doodle/tests/point-cloud.test.ts\npnpm test:types",
       notes: [
-        "point-cloud.test.mjs 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。",
+        "point-cloud.test.ts 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。",
         "tsconfig.types.json 对 doodle/tests/types.test.ts 做严格模式检查，覆盖配置项、标注 / 点云 API、查询与事件回调签名。",
+        "pnpm typecheck 使用 vue-tsc 检查库、Vue 组件模板、演示站与脚本；库构建先执行 tsc -p tsconfig.lib.json 生成 .build-lib/，再由 Rollup 打包到 doodle-dist/。",
         "渲染正确性与性能验证不在仓库内提供现成脚本，集成后可结合浏览器 DevTools 与 getStats() 自行验证。",
       ],
     },
@@ -251,7 +373,7 @@ export const docsContent = {
 
     quickstart: {
       title: "Quick start",
-      lead: "Install from npm: npm install @wtsml/doodle openseadragon. The source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).",
+      lead: "Install from npm: npm install @wtsml/doodle openseadragon. The TypeScript source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).",
       steps: [
         {
           title: "Run the demo or build the library",
@@ -259,8 +381,8 @@ export const docsContent = {
         },
         {
           title: "Install and import createDoodle",
-          text: "Install from npm, or use the local source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):",
-          code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// or local source / build output\nimport { createDoodle } from "./doodle/main.js"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
+          text: "Install from npm, or use the local TypeScript source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):",
+          code: 'npm install @wtsml/doodle openseadragon\n\nimport { createDoodle } from "@wtsml/doodle"\n// or local TypeScript source / build output\nimport { createDoodle } from "./doodle/main.ts"\nimport { createDoodle } from "./doodle-dist/doodle.min.js"',
         },
         {
           title: "Prepare an OpenSeadragon Viewer",
@@ -449,12 +571,13 @@ export const docsContent = {
 
     testing: {
       title: "Testing and verification",
-      lead: "A Node self-check for the point-cloud data layer and a strict TypeScript declaration check are included for quick regression of the core data logic and the public types.",
+      lead: "A Node self-check for the point-cloud data layer, a public declaration check and a full typecheck are included. The library and demo site are written in TypeScript for quick regression of logic and public types.",
       codeTitle: "Reproduce locally",
-      code: "pnpm test\n\n# or run individually\nnode doodle/tests/point-cloud.test.mjs\npnpm test:types",
+      code: "pnpm test\npnpm typecheck\n\n# or run individually\nnode doodle/tests/point-cloud.test.ts\npnpm test:types",
       notes: [
-        "point-cloud.test.mjs contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.",
+        "point-cloud.test.ts contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.",
         "tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.",
+        "pnpm typecheck runs vue-tsc across the library, Vue templates, demo site and scripts. The library build compiles with tsc -p tsconfig.lib.json into .build-lib/, then Rollup bundles doodle-dist/.",
         "No ready-made rendering or performance harness ships in the repository; after integration, verify with browser DevTools and getStats().",
       ],
     },
