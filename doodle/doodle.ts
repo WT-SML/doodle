@@ -9,11 +9,10 @@
 // The public API stays close to v1 (createDoodle, addShape(s), removeShape(s),
 // updateShape(s), selectShape, getShapes, setMode, ...), while the big
 // read-only point set has its own bulk API: `setPointCloud(...)`.
-import osd from "openseadragon"
 import RBush from "rbush"
-import _ from "lodash"
 
 import { cameraFromOsd, cssToWorld, effectiveDpr, getImageSize, getViewSize } from "./camera.ts"
+import { cloneDeep } from "./clone-deep.ts"
 import { getBounds } from "./bounds.ts"
 import { generateAnchors, getHoverAnchor, getHoverShape } from "./geometry.ts"
 import { handleMouseDown, handleMouseUp, handleMouseMove } from "./mouse-handler.ts"
@@ -596,7 +595,7 @@ export class Doodle {
   }
 
   _prepareShape(raw: DoodleShape): DoodleShape {
-    const shape = _.cloneDeep(raw)
+    const shape = cloneDeep(raw)
     if (shape.id == null) shape.id = this._newId()
     this._noteId(shape.id)
     if (!shape.color) shape.color = this.defaultColor
@@ -668,7 +667,7 @@ export class Doodle {
     if (!Array.isArray(shapes) || !shapes.length) return
     for (const raw of shapes) {
       if (!raw) continue
-      const shape = _.cloneDeep(raw)
+      const shape = cloneDeep(raw)
       if (shape.id == null) {
         shape.id = this._newId()
         this.addShapes([shape])
@@ -700,17 +699,17 @@ export class Doodle {
   }
 
   getShapes(): DoodleShape[] {
-    return _.cloneDeep(this.shapes)
+    return cloneDeep(this.shapes)
   }
 
   getShapeById(id: DoodleShapeId): DoodleShape | null {
     const s = this._shapeById.get(id)
-    return s ? _.cloneDeep(s) : null
+    return s ? cloneDeep(s) : null
   }
 
   selectShape(shape?: DoodleShape | null): void {
     if (!shape) return
-    this.tempShape = _.cloneDeep(shape)
+    this.tempShape = cloneDeep(shape)
     generateAnchors(this)
     this._syncHidden(true)
     this.requestRender()
@@ -1273,7 +1272,7 @@ export class Doodle {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e?.target?.isContentEditable) return
       if (e.key === "Delete" || e.code === "Delete") {
         if (this.tempShape && this.tempShape.id != null) {
-          this.conf.onRemove?.(_.cloneDeep(this.tempShape))
+          this.conf.onRemove?.(cloneDeep(this.tempShape))
         }
       }
     }

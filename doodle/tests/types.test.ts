@@ -1,6 +1,7 @@
 import createDoodleDefault, {
   createDoodle,
   Doodle,
+  OpenSeadragon,
   type DoodleOptions,
   type DoodleShape,
   type DoodlePointCloudInfo,
@@ -11,6 +12,7 @@ import createDoodleDefault, {
   type DoodleWorldRect,
 } from "@wtsml/doodle"
 import { createDoodle as createDoodleMin } from "@wtsml/doodle/min"
+import { createDoodle as createDoodleStandalone, OpenSeadragon as StandaloneOSD } from "@wtsml/doodle/standalone"
 
 declare const viewer: any
 declare const someShape: DoodleShape
@@ -59,8 +61,13 @@ const options: DoodleOptions = {
 const doodle: Doodle = createDoodle(options)
 const doodle2: Doodle = createDoodleDefault(options)
 const doodle3: Doodle = createDoodleMin(options)
+const doodle4: Doodle = createDoodleStandalone(options)
+const osdLib = OpenSeadragon
+void osdLib
+void StandaloneOSD
 void doodle2
 void doodle3
+void doodle4
 
 const tool: DoodleTool = doodle.tools.rect
 doodle.setMode(tool)

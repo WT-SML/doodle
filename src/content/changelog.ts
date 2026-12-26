@@ -63,10 +63,18 @@ export const changelogContent: Record<Lang, ChangelogContent> = {
           {
             label: "发布",
             items: [
-              "发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js + point-cloud-worker.js。",
+              "发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js / doodle.standalone.min.js + point-cloud-worker.js。",
               "提供中文 / 英文 README、MIT LICENSE 与第三方许可声明。",
               "提供完整 TypeScript 类型声明（index.d.ts），支持 IDE 类型提示与自动补全。",
               "源码与演示站全量迁移到 TypeScript（doodle/*.ts、Vue `<script setup lang=\"ts\">`）；新增 pnpm typecheck 与 pnpm test:types。",
+            ],
+          },
+          {
+            label: "构建与打包",
+            items: [
+              "移除 lodash / geometric 运行时依赖：cloneDeep 与两个几何 helper 改为内置实现。",
+              "OpenSeadragon 改为 peer external：doodle.min.js 511.6 kB → 165.9 kB（gzip 137.1 kB → 46.3 kB），doodle.js 2.06 MB → 378.3 kB。",
+              "新增无打包器 / CDN 的 doodle.standalone.min.js（约 441.2 kB / gzip 112.3 kB）：内联 OSD 并导出 OpenSeadragon；unpkg / jsDelivr 默认入口指向它。",
             ],
           },
           {
@@ -235,10 +243,18 @@ export const changelogContent: Record<Lang, ChangelogContent> = {
           {
             label: "Release",
             items: [
-              "Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js + point-cloud-worker.js.",
+              "Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js / doodle.standalone.min.js + point-cloud-worker.js.",
               "Chinese / English READMEs, MIT LICENSE and third-party notices included.",
               "Complete TypeScript declarations (index.d.ts) for IDE type hints and autocomplete.",
               "Source and demo site fully migrated to TypeScript (doodle/*.ts, Vue `<script setup lang=\"ts\">`); added pnpm typecheck and pnpm test:types.",
+            ],
+          },
+          {
+            label: "Build & bundling",
+            items: [
+              "Removed the lodash / geometric runtime dependencies: cloneDeep and both geometry helpers are built in.",
+              "OpenSeadragon is now peer-external: doodle.min.js 511.6 kB → 165.9 kB (gzip 137.1 kB → 46.3 kB), doodle.js 2.06 MB → 378.3 kB.",
+              "Added doodle.standalone.min.js for no-bundler / CDN use (~441.2 kB / gzip 112.3 kB): it inlines OSD and exports OpenSeadragon; the unpkg / jsDelivr entry points to it.",
             ],
           },
           {

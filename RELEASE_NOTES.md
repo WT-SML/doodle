@@ -34,10 +34,16 @@ npm install @wtsml/doodle openseadragon
 
 ## 发布
 
-- 发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js + point-cloud-worker.js。
+- 发布 @wtsml/doodle@2.0.0 到 npm：doodle.js / doodle.min.js / doodle.standalone.min.js + point-cloud-worker.js。
 - 提供中文 / 英文 README、MIT LICENSE 与第三方许可声明。
 - 提供完整 TypeScript 类型声明（index.d.ts），支持 IDE 类型提示与自动补全。
 - 源码与演示站全量迁移到 TypeScript（`doodle/*.ts`、Vue `<script setup lang="ts">`），`pnpm typecheck` 覆盖库、模板与脚本。
+
+## 构建与打包
+
+- 移除 `lodash` / `geometric` 运行时依赖：`cloneDeep` 与两个几何 helper 改为内置实现（`doodle/clone-deep.ts`、`doodle/geometry.ts`）。
+- 将已声明为 peer dependency 的 OpenSeadragon 设为 Rollup external：`doodle.min.js` 从 511.6 kB 降到 165.9 kB（gzip 137.1 kB → 46.3 kB），`doodle.js` 从 2.06 MB 降到 378.3 kB；打包器使用方不再重复打入 OSD。
+- 新增无打包器 / CDN 使用的 `doodle.standalone.min.js`（约 441.2 kB / gzip 112.3 kB）：内联 OpenSeadragon，并从同一模块导出 `OpenSeadragon`；`unpkg` / `jsDelivr` 默认入口指向它。默认构建保持 lean，两种构建均新增 `OpenSeadragon` 具名导出。
 
 ## 修复
 

@@ -531,4 +531,11 @@ export declare class Doodle {
 /** Create a Doodle instance bound to an OpenSeadragon viewer. */
 export declare function createDoodle(conf: DoodleOptions): Doodle
 
+/**
+ * The OpenSeadragon module used by this build. The lean bundles import it as a
+ * peer dependency; the standalone bundle inlines it. Exported for convenience
+ * so standalone/CDN users can create the Viewer without loading OSD twice.
+ */
+export declare const OpenSeadragon: any
+
 export default createDoodle

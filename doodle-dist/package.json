@@ -10,8 +10,8 @@
   "sideEffects": [
     "./point-cloud-worker.js"
   ],
-  "unpkg": "doodle.min.js",
-  "jsdelivr": "doodle.min.js",
+  "unpkg": "doodle.standalone.min.js",
+  "jsdelivr": "doodle.standalone.min.js",
   "exports": {
     ".": {
       "types": "./index.d.ts",
@@ -22,6 +22,11 @@
       "types": "./index.d.ts",
       "default": "./doodle.min.js"
     },
+    "./standalone": {
+      "types": "./index.d.ts",
+      "import": "./doodle.standalone.min.js",
+      "default": "./doodle.standalone.min.js"
+    },
     "./doodle.js": {
       "types": "./index.d.ts",
       "default": "./doodle.js"
@@ -30,12 +35,17 @@
       "types": "./index.d.ts",
       "default": "./doodle.min.js"
     },
+    "./doodle.standalone.min.js": {
+      "types": "./index.d.ts",
+      "default": "./doodle.standalone.min.js"
+    },
     "./point-cloud-worker.js": "./point-cloud-worker.js",
     "./package.json": "./package.json"
   },
   "files": [
     "doodle.js",
     "doodle.min.js",
+    "doodle.standalone.min.js",
     "point-cloud-worker.js",
     "README.md",
     "README.en.md",

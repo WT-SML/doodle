@@ -26,7 +26,7 @@ npm install @wtsml/doodle openseadragon
 
 ## 快速开始
 
-从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/（TypeScript），库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。
+从 npm 安装：npm install @wtsml/doodle openseadragon。源码位于 doodle/（TypeScript），库构建产物在 doodle-dist/（doodle.js / doodle.min.js，另需同目录 point-cloud-worker.js）。默认构建把 OpenSeadragon 作为 peer dependency external；无打包器 / CDN 场景使用内联 OSD 的 doodle.standalone.min.js。
 
 ### 1. 运行 Demo 或构建库
 
@@ -39,7 +39,7 @@ pnpm build-lib           # 库 -> doodle-dist/
 
 ### 2. 安装并引入 createDoodle
 
-从 npm 安装，或使用本地源码（TypeScript）/ 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：
+从 npm 安装，或使用本地源码（TypeScript）/ 构建产物；Doodle 提供 ESM 入口（默认导出与具名导出 createDoodle、Doodle、OpenSeadragon），并内置完整的 TypeScript 类型声明（DoodleOptions、DoodleShape、DoodlePointCloudInfo 等）：
 
 ```js
 npm install @wtsml/doodle openseadragon
@@ -82,6 +82,23 @@ doodle.addShapes([
   { id: 2, type: "point", pos: [640, 400], color: "#ff5d6c", tag: "点 02" },
 ])
 doodle.setMode(doodle.tools.rect)
+```
+
+### 5. 无打包器 / CDN：使用 standalone 入口
+
+不方便用 Vite / Rollup / Webpack 时，改用 doodle.standalone.min.js：OpenSeadragon 已内联，并从同一模块以 OpenSeadragon 具名导出，原生 ESM 即可从 CDN 直接加载。默认的 doodle.js / doodle.min.js 保持 external OSD、体积更小；请把 point-cloud-worker.js 放到 standalone 同目录（或设 pointCloudUseWorker:false）。
+
+```js
+<script type="module">
+  import { createDoodle, OpenSeadragon } from "https://unpkg.com/@wtsml/doodle/doodle.standalone.min.js"
+
+  const viewer = OpenSeadragon({
+    id: "osd",
+    tileSources: "/demo.dzi",
+    showNavigationControl: false,
+  })
+  const doodle = createDoodle({ viewer })
+</script>
 ```
 
 > onLoad 在 WebGL 层与三层 canvas 初始化、首帧渲染后的下一个 microtask 触发。
@@ -305,7 +322,7 @@ Doodle 默认按需渲染，并按数据规模自动调节质量；以下默认�
 
 ## 测试与验证
 
-仓库提供点云数据层的 Node 自检、公开类型声明检查与全量类型检查；源码与演示站均为 TypeScript，修改后可快速回归核心数据逻辑与公开类型。
+仓库提供点云数据层与核心工具（深拷贝 / 几何）的 Node 自检、公开类型声明检查与全量类型检查；源码与演示站均为 TypeScript，修改后可快速回归核心数据逻辑与公开类型。
 
 ### 本地复跑
 
@@ -314,10 +331,12 @@ pnpm test
 pnpm typecheck
 
 # 也可单独执行
+node --test doodle/tests/core-utils.test.ts
 node doodle/tests/point-cloud.test.ts
 pnpm test:types
 ```
 
+- core-utils.test.ts 共 10 项：cloneDeep 的深拷贝 / 共享引用 / 循环 / 内建类型 / 代理 / `__proto__` 自有属性；pointInFlatPolygon 与 geometric 2.5.5 参考实现的随机及边界差分（顶点、边、奇数尾项、空 / 退化多边形）；segmentLength 与 geometry.ts 调用点。
 - point-cloud.test.ts 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。
 - tsconfig.types.json 对 doodle/tests/types.test.ts 做严格模式检查，覆盖配置项、标注 / 点云 API、查询与事件回调签名。
 - pnpm typecheck 使用 vue-tsc 检查库、Vue 组件模板、演示站与脚本；库构建先执行 tsc -p tsconfig.lib.json 生成 .build-lib/，再由 Rollup 打包到 doodle-dist/。
@@ -333,9 +352,9 @@ pnpm test:types
 - **筛选与内存**：类别筛选按调色板 bin 进行，不是任意连续颜色范围；任意属性条件用 queryPointCloud({ where })。筛选子集 dataset 与 base 同时保留并缓存最近 3 个，内存峰值高于单 base。
 - **LOD 是近似**：overview 使用格内质心 + 众数色，密集多色区域可能丢失少数色；需要逐点精确时切 exact，并在 4× 以上查看。
 - **标注层**：committed 形状只描边，不实现 fill / text；大列表导出 / JSON 序列化较慢；path / polygon 增删改会重建 path 缓冲；10k+ 形状的 hover 依赖 RBush + Map。
-- **Worker 与打包**：Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与主 bundle 放在同目录。无 module Worker 时回退主线程（会阻塞）。
+- **Worker 与打包**：Worker 为 module Worker；打包器需保留 new URL('./point-cloud-worker.js', import.meta.url)，或注入 pointCloudWorkerFactory；npm 包已附带同目录 point-cloud-worker.js；自行托管构建产物时需把 doodle-dist/point-cloud-worker.js 与所用的主文件（doodle.min.js 或 doodle.standalone.min.js）放在同目录。无 module Worker 时回退主线程（会阻塞）。
 - **仅浏览器**：Doodle 依赖 DOM、Canvas 与 WebGL2，不支持在 Node.js 中直接运行或 SSR；请在浏览器端引入。
-- **包内容**：npm 包包含 doodle.js、doodle.min.js、point-cloud-worker.js、index.d.ts，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency；Demo、文档源码与测试不在包内。
+- **包内容**：npm 包包含 doodle.js、doodle.min.js、doodle.standalone.min.js、point-cloud-worker.js、index.d.ts，以及中英文 README、LICENSE 与第三方许可声明；openseadragon 为 peer dependency，默认构建不内联；standalone 构建内联 OSD，供无打包器 / CDN 使用（unpkg / jsDelivr 包入口指向它）；Demo、文档源码与测试不在包内。
 
 ## 常见问题
 
@@ -366,6 +385,10 @@ getShapes() 返回可编辑 shapes 的深拷贝（不含点云）；Demo 的「�
 ### 可以同时创建多个 Doodle 实例吗？
 
 可以。编辑状态保存在实例级 _editState，各实例的选取、拖拽与回调互不串扰；每个实例使用独立的 OpenSeadragon Viewer 与 canvas。
+
+### 为什么 doodle.min.js 里还要 import openseadragon？
+
+OpenSeadragon 是 peer dependency，Doodle 复用调用方的 Viewer。默认构建将其设为 external，避免每个应用重复打入约 275 KB（minified）的 OSD。请用 Vite / Rollup / Webpack 等打包器解析；直接浏览器加载时可改用内联 OSD 的 doodle.standalone.min.js（@wtsml/doodle/standalone，也是 unpkg / jsDelivr 默认入口），它会同时导出 OpenSeadragon；若坚持直接加载默认构建，则需用 import map 把 openseadragon 指向可用的 ESM 构建（例如 esm.sh），不能直接映射包内的 UMD 文件。
 
 ---
 

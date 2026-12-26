@@ -10,7 +10,8 @@
     "lib": ["ES2022", "DOM"],
     "paths": {
       "@wtsml/doodle": ["./doodle-dist/index.d.ts"],
-      "@wtsml/doodle/min": ["./doodle-dist/index.d.ts"]
+      "@wtsml/doodle/min": ["./doodle-dist/index.d.ts"],
+      "@wtsml/doodle/standalone": ["./doodle-dist/index.d.ts"]
     }
   },
   "include": ["doodle/tests/types.test.ts"]

@@ -26,7 +26,7 @@ npm install @wtsml/doodle openseadragon
 
 ## Quick start
 
-Install from npm: npm install @wtsml/doodle openseadragon. The TypeScript source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it).
+Install from npm: npm install @wtsml/doodle openseadragon. The TypeScript source lives in doodle/ and the built library in doodle-dist/ (doodle.js / doodle.min.js, plus point-cloud-worker.js next to it). The default builds keep OpenSeadragon external as a peer dependency; for no-bundler / CDN use, load doodle.standalone.min.js, which inlines OSD.
 
 ### 1. Run the demo or build the library
 
@@ -39,7 +39,7 @@ pnpm build-lib           # library -> doodle-dist/
 
 ### 2. Install and import createDoodle
 
-Install from npm, or use the local TypeScript source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle and Doodle exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):
+Install from npm, or use the local TypeScript source / build output. Doodle exposes an ESM entry with a default export plus named createDoodle, Doodle and OpenSeadragon exports, and ships complete TypeScript declarations (DoodleOptions, DoodleShape, DoodlePointCloudInfo, etc.):
 
 ```js
 npm install @wtsml/doodle openseadragon
@@ -82,6 +82,23 @@ doodle.addShapes([
   { id: 2, type: "point", pos: [640, 400], color: "#ff5d6c", tag: "Point 02" },
 ])
 doodle.setMode(doodle.tools.rect)
+```
+
+### 5. No bundler / CDN: use the standalone entry
+
+Without Vite / Rollup / Webpack, load doodle.standalone.min.js: OpenSeadragon is inlined and re-exported as OpenSeadragon from the same module, so it works as native ESM straight from a CDN. The default doodle.js / doodle.min.js stay lean with external OSD. Keep point-cloud-worker.js next to the standalone file (or set pointCloudUseWorker:false).
+
+```js
+<script type="module">
+  import { createDoodle, OpenSeadragon } from "https://unpkg.com/@wtsml/doodle/doodle.standalone.min.js"
+
+  const viewer = OpenSeadragon({
+    id: "osd",
+    tileSources: "/demo.dzi",
+    showNavigationControl: false,
+  })
+  const doodle = createDoodle({ viewer })
+</script>
 ```
 
 > onLoad fires on the next microtask after the WebGL layers and canvases finish initializing and the first frame is rendered.
@@ -305,7 +322,7 @@ Doodle renders on demand and tunes quality to data size by default; every defaul
 
 ## Testing and verification
 
-A Node self-check for the point-cloud data layer, a public declaration check and a full typecheck are included. The library and demo site are written in TypeScript for quick regression of logic and public types.
+Node self-checks for the point-cloud data layer and core utilities (deep clone / geometry), a public declaration check and a full typecheck are included. The library and demo site are written in TypeScript for quick regression of logic and public types.
 
 ### Reproduce locally
 
@@ -314,10 +331,12 @@ pnpm test
 pnpm typecheck
 
 # or run individually
+node --test doodle/tests/core-utils.test.ts
 node doodle/tests/point-cloud.test.ts
 pnpm test:types
 ```
 
+- core-utils.test.ts contains 10 checks: cloneDeep (nested data, shared references, cycles, built-ins, proxies, own __proto__); pointInFlatPolygon against the geometric 2.5.5 reference on random and boundary inputs (vertices, edges, odd trailing values, empty / degenerate rings); segmentLength and its geometry.ts call sites.
 - point-cloud.test.ts contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.
 - tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.
 - pnpm typecheck runs vue-tsc across the library, Vue templates, demo site and scripts. The library build compiles with tsc -p tsconfig.lib.json into .build-lib/, then Rollup bundles doodle-dist/.
@@ -333,9 +352,9 @@ These constraints affect integration choices and performance expectations; pick 
 - **Filtering and memory**: Categories are palette bins, not arbitrary continuous ranges — use queryPointCloud({ where }) for arbitrary predicates. Filtered subset datasets stay alongside base, with the latest three cached, so peak memory exceeds a single base.
 - **LOD is approximate**: Overview uses a cell centroid and modal color, so rare colors can disappear in dense mixed areas. Switch to exact and inspect at ≥ 4× for per-point precision.
 - **Annotation layer**: Committed shapes are stroke-only (no fill / text); exporting or JSON-serializing huge lists is slow; path / polygon edits rebuild the path buffer; hover at 10k+ shapes relies on RBush + Map.
-- **Worker and bundling**: The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main bundle. Without module workers it falls back to the blocking main thread.
+- **Worker and bundling**: The worker is a module worker. Bundlers must keep new URL('./point-cloud-worker.js', import.meta.url), or inject via pointCloudWorkerFactory. The npm package includes point-cloud-worker.js; when self-hosting a build, place doodle-dist/point-cloud-worker.js next to the main file you use (doodle.min.js or doodle.standalone.min.js). Without module workers it falls back to the blocking main thread.
 - **Browser-only**: Doodle depends on the DOM, Canvas and WebGL2; it does not run in Node.js or SSR. Import it on the browser side.
-- **Package contents**: The npm package includes doodle.js, doodle.min.js, point-cloud-worker.js and index.d.ts plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency. Demo, docs source and tests are not included.
+- **Package contents**: The npm package includes doodle.js, doodle.min.js, doodle.standalone.min.js, point-cloud-worker.js and index.d.ts plus bilingual READMEs, LICENSE and third-party notices; openseadragon is a peer dependency and is not bundled into the default builds. The standalone build inlines OSD for no-bundler / CDN use (unpkg / jsDelivr package entry points to it). Demo, docs source and tests are not included.
 
 ## FAQ
 
@@ -366,6 +385,10 @@ getShapes() returns a deep copy of editable shapes, never the cloud. The demo's 
 ### Can I create multiple Doodle instances?
 
 Yes. Edit state lives per instance in _editState, so selection, dragging and callbacks stay isolated; each instance uses its own OpenSeadragon Viewer and canvases.
+
+### Why does doodle.min.js still import openseadragon?
+
+OpenSeadragon is a peer dependency: Doodle reuses the caller's Viewer. The default build keeps it external so apps do not ship a second copy (~275 KB minified). Resolve it with Vite / Rollup / Webpack. For direct browser loading, use doodle.standalone.min.js instead (@wtsml/doodle/standalone; also the unpkg / jsDelivr package entry), which inlines OSD and also exports OpenSeadragon. If you load the default build directly, configure an import map that points openseadragon at an ESM build (e.g. esm.sh), not at the package's UMD file.
 
 ---
 

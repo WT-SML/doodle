@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, reactive, ref, markRaw, computed, nextTick } from "vue"
 import osd from "openseadragon"
-import _ from "lodash"
 import { NColorPicker, NSlider, useMessage, type MessageApi } from "naive-ui"
 import {
   Hand,
@@ -22,6 +21,7 @@ import {
 } from "@lucide/vue"
 import { createDoodle } from "../doodle/main.ts"
 import { cssToWorld } from "../doodle/camera.ts"
+import { cloneDeep } from "../doodle/clone-deep.ts"
 import type {
   Doodle,
   DoodlePointCloudCategory,
@@ -357,7 +357,7 @@ function initOsd(): void {
   const el = osdRef.value
   if (!el) return
   const conf = {
-    ..._.cloneDeep(defaultOsdConf),
+    ...cloneDeep(defaultOsdConf),
     element: el,
     tileSources: `${import.meta.env.BASE_URL}demo.dzi`,
     animationTime: 0.25,

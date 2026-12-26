@@ -12,7 +12,7 @@
 //   * long-press release (drag end) in the move tool now COMMITS the edit:
 //     v1 left that `else` branch empty, so dragging a shape/anchor only changed
 //     tempShape and never fired onUpdate (works for points too).
-import _ from "lodash"
+import { cloneDeep } from "./clone-deep.ts"
 import { generateAnchors, getCommittedShape, isPolygonToolToStartPointTooClose } from "./geometry.ts"
 import { getBounds } from "./bounds.ts"
 import type { Doodle } from "./doodle.ts"
@@ -63,8 +63,8 @@ export const getMouseHandler = (doodle: Doodle) => {
             x: doodle.mouse.dx,
             y: doodle.mouse.dy,
           }
-          st.tempAnchor = _.cloneDeep(doodle.hoverAnchor)
-          st.tempShape = _.cloneDeep(doodle.tempShape)
+          st.tempAnchor = cloneDeep(doodle.hoverAnchor)
+          st.tempShape = cloneDeep(doodle.tempShape)
           return
         }
         // 在编辑的shape上按下
@@ -79,7 +79,7 @@ export const getMouseHandler = (doodle: Doodle) => {
             y: doodle.mouse.dy,
           }
           st.tempAnchor = null
-          st.tempShape = _.cloneDeep(doodle.tempShape)
+          st.tempShape = cloneDeep(doodle.tempShape)
           return
         }
         st.tempCurMousePoint = null
@@ -108,23 +108,23 @@ export const getMouseHandler = (doodle: Doodle) => {
                   JSON.stringify(doodle.tempShape)
                 ) {
                   doodle.conf.onUpdate &&
-                    doodle.conf.onUpdate(_.cloneDeep(doodle.tempShape))
+                    doodle.conf.onUpdate(cloneDeep(doodle.tempShape))
                 }
-                doodle.tempShape = _.cloneDeep(doodle.hoverShape)
+                doodle.tempShape = cloneDeep(doodle.hoverShape)
                 if (doodle.tempShape.type === doodle.tools.point) {
                   doodle.generatePoints?.()
                 }
                 doodle.conf.onSelect &&
-                  doodle.conf.onSelect(_.cloneDeep(doodle.tempShape))
+                  doodle.conf.onSelect(cloneDeep(doodle.tempShape))
               }
               // 当前没有编辑中的形状
             } else {
-              doodle.tempShape = _.cloneDeep(doodle.hoverShape)
+              doodle.tempShape = cloneDeep(doodle.hoverShape)
               if (doodle.tempShape.type === doodle.tools.point) {
                 doodle.generatePoints?.()
               }
               doodle.conf.onSelect &&
-                doodle.conf.onSelect(_.cloneDeep(doodle.tempShape))
+                doodle.conf.onSelect(cloneDeep(doodle.tempShape))
             }
             return
           }
@@ -132,7 +132,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           if (doodle.tempShape) {
             // 如果有临时shape则触发编辑保存
             const originalShape = getCommittedShape(doodle, doodle.tempShape.id)
-            const cloneTempShape = _.cloneDeep(doodle.tempShape)
+            const cloneTempShape = cloneDeep(doodle.tempShape)
             // 修正临时shape的bounds位置
             doodle.correctionTempShapeBounds(originalShape)
             // 触发取消选择事件
@@ -155,7 +155,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           // 计算与光标由 Doodle wrapper 在 handleMouseUp 之后负责。
           if (doodle.tempShape && doodle.tempShape.id != null) {
             const originalShape = getCommittedShape(doodle, doodle.tempShape.id)
-            const cloneTempShape = _.cloneDeep(doodle.tempShape)
+            const cloneTempShape = cloneDeep(doodle.tempShape)
             if (
               JSON.stringify(originalShape) !==
               JSON.stringify(cloneTempShape)
@@ -485,7 +485,7 @@ export const getMouseHandler = (doodle: Doodle) => {
         }
         delete doodle.tempShape.temp
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
         doodle.tempShape = null
       },
       // 移动
@@ -543,7 +543,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           doodle.tempShape.pos.pop()
           doodle.tempShape.pos.pop()
           doodle.tempShape.id = doodle._newId()
-          doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+          doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
           doodle.tempShape = null
         }
         const addPoint = () => {
@@ -637,7 +637,7 @@ export const getMouseHandler = (doodle: Doodle) => {
         }
         delete doodle.tempShape.temp
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
         doodle.tempShape = null
       },
       // 移动
@@ -702,7 +702,7 @@ export const getMouseHandler = (doodle: Doodle) => {
         }
         delete doodle.tempShape.temp
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
         doodle.tempShape = null
       },
       // 移动
@@ -754,7 +754,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           return
         }
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
         doodle.tempShape = null
       },
       // 移动
@@ -790,7 +790,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           return
         }
         doodle.tempShape.id = doodle._newId()
-        ;(doodle.conf.onAdd as any) & (doodle.conf.onAdd(_.cloneDeep(doodle.tempShape)) as any)
+        ;(doodle.conf.onAdd as any) & (doodle.conf.onAdd(cloneDeep(doodle.tempShape)) as any)
         doodle.tempShape = null
       },
       // 移动
@@ -834,7 +834,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           return
         }
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
         doodle.tempShape = null
       },
       // 移动
@@ -878,7 +878,7 @@ export const getMouseHandler = (doodle: Doodle) => {
           return
         }
         doodle.tempShape.id = doodle._newId()
-        doodle.conf.onAdd && doodle.conf.onAdd(_.cloneDeep(doodle.tempShape))
+        doodle.conf.onAdd && doodle.conf.onAdd(cloneDeep(doodle.tempShape))
         doodle.tempShape = null
       },
       // 移动

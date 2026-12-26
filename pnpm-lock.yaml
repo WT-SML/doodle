@@ -17,12 +17,6 @@ importers:
       '@vueuse/core':
         specifier: ^12.4.0
         version: 12.5.0(typescript@5.9.3)
-      geometric:
-        specifier: ^2.5.5
-        version: 2.5.5
-      lodash:
-        specifier: ^4.17.21
-        version: 4.17.21
       openseadragon:
         specifier: ^5.0.1
         version: 5.0.1
@@ -48,12 +42,6 @@ importers:
       '@rollup/plugin-terser':
         specifier: ^0.4.4
         version: 0.4.4(rollup@4.34.8)
-      '@types/geometric':
-        specifier: ^3.0.9
-        version: 3.0.9
-      '@types/lodash':
-        specifier: ^4.17.28
-        version: 4.17.28
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -706,10 +694,6 @@ packages:
   '@types/estree@1.0.6':
     resolution: {integrity: sha512-AYnb1nQyY49te+VRAVgmzfcgjYS91mY5P0TKUDCLEM+gNnA+3T6rWITXRLYCpahpqSQbN5cE+gHpnPyXjHWxcw==}
 
-  '@types/geometric@3.0.9':
-    resolution: {integrity: sha512-4l6uu535lHwD1gUKhsCm6Esgi6LXV0s+fWa04YWm1IK25vEyF4OMZjN2RINOwhtqCa4YMSnhoyJZzfXHlRQX0w==}
-    deprecated: This is a stub types definition. geometric provides its own type definitions, so you do not need this installed.
-
   '@types/katex@0.16.7':
     resolution: {integrity: sha512-HMwFiRujE5PjrgwHQ25+bsLJgowjGjm5Z8FVSf0N6PwgJrwxH0QxzHYDcKsTfV3wva0vzrpqMTJS2jXPr5BMEQ==}
 
@@ -1049,9 +1033,6 @@ packages:
 
   function-bind@1.1.2:
     resolution: {integrity: sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==}
-
-  geometric@2.5.5:
-    resolution: {integrity: sha512-/JsW/m2himHf+C6h0oeNhbG7emWLJJp7tYDpvPawXwxSCtNw0W0MF+jBePOvq+AMC1MEv4GGDxVXOR83riSYTw==}
 
   get-tsconfig@4.10.0:
     resolution: {integrity: sha512-kGzZ3LWWQcGIAmg6iWvXn0ei6WDtV26wzHRMwDSzmAbcXrTEXxHy6IehI6/4eT6VRKyMP1eF1VqwrVUmE/LR7A==}
@@ -1836,10 +1817,6 @@ snapshots:
 
   '@types/estree@1.0.6': {}
 
-  '@types/geometric@3.0.9':
-    dependencies:
-      geometric: 2.5.5
-
   '@types/katex@0.16.7': {}
 
   '@types/lodash-es@4.17.12':
@@ -2295,8 +2272,6 @@ snapshots:
     optional: true
 
   function-bind@1.1.2: {}
-
-  geometric@2.5.5: {}
 
   get-tsconfig@4.10.0:
     dependencies:

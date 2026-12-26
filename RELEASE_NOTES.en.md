@@ -34,10 +34,16 @@ npm install @wtsml/doodle openseadragon
 
 ## Release
 
-- Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js + point-cloud-worker.js.
+- Published @wtsml/doodle@2.0.0 to npm: doodle.js / doodle.min.js / doodle.standalone.min.js + point-cloud-worker.js.
 - Chinese / English READMEs, MIT LICENSE and third-party notices included.
 - Complete TypeScript declarations (index.d.ts) for IDE type hints and autocomplete.
 - Source and demo site fully migrated to TypeScript (`doodle/*.ts`, Vue `<script setup lang="ts">`); `pnpm typecheck` covers library, templates and scripts.
+
+## Build and bundling
+
+- Removed the lodash / geometric runtime dependencies: cloneDeep and both geometry helpers are now built in (doodle/clone-deep.ts, doodle/geometry.ts).
+- OpenSeadragon, already declared as a peer dependency, is now external in Rollup: doodle.min.js drops from 511.6 kB to 165.9 kB (gzip 137.1 kB → 46.3 kB), and doodle.js from 2.06 MB to 378.3 kB; bundler users no longer ship a duplicate OSD.
+- Added doodle.standalone.min.js for no-bundler / CDN use (~441.2 kB / gzip 112.3 kB): it inlines OpenSeadragon and re-exports it as OpenSeadragon from the same module; the unpkg / jsDelivr entry points to it. The default builds stay lean, and both builds now expose a named OpenSeadragon export.
 
 ## Fixes
 

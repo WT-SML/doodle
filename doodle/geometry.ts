@@ -4,23 +4,40 @@
 // on every mousemove. 2.0 resolves ids through `doodle._shapeById` (Map) with
 // `doodle.tempShape` taking precedence (v1 spliced the original out and pushed
 // the temp clone). A linear fallback remains for facades without the Map.
-import { lineLength, pointInPolygon } from "geometric"
 import { getBounds } from "./bounds.ts"
 import type { Doodle } from "./doodle.ts"
 import type { DoodlePoint2D, DoodleShape, DoodleShapeId } from "./types.ts"
+
+// Standard ray-casting point-in-polygon (PNPOLY). Reads the flat
+// [x1, y1, x2, y2, ...] layout directly and closes the ring implicitly, matching
+// geometric.pointInPolygon([...pairs]) without allocating pair arrays on every
+// mousemove. A trailing unpaired value is kept as an incomplete [x] pair, as
+// the v1 groupPairs helper did.
+export const pointInFlatPolygon = (pos: number[], x: number, y: number): boolean => {
+  let inside = false
+  const n = Math.ceil(pos.length / 2)
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = pos[i * 2]
+    const yi = pos[i * 2 + 1]
+    const xj = pos[j * 2]
+    const yj = pos[j * 2 + 1]
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+export const segmentLength = (x1: number, y1: number, x2: number, y2: number): number => {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  return Math.sqrt(dx * dx + dy * dy)
+}
 
 // 点是否在shape内
 export const pointInShape = (doodle: Doodle, point: DoodlePoint2D, shape: DoodleShape | null | undefined, buffer: number): boolean => {
   if (!shape) {
     return false
-  }
-  const groupPairs = (arr) => {
-    return arr.reduce((result, item, index) => {
-      if (index % 2 === 0) {
-        result.push(arr.slice(index, index + 2))
-      }
-      return result
-    }, [])
   }
   const shapeTypePointInShapeFuncMap = {
     // 移动
@@ -36,7 +53,7 @@ export const pointInShape = (doodle: Doodle, point: DoodlePoint2D, shape: Doodle
     },
     // 多边形
     [doodle.tools.polygon]: (point, shape, buffer) => {
-      return pointInPolygon([point.x, point.y], groupPairs(shape.pos))
+      return pointInFlatPolygon(shape.pos, point.x, point.y)
     },
     // 圆
     [doodle.tools.circle]: (point, shape, buffer, rotation = 0) => {
@@ -68,11 +85,11 @@ export const pointInShape = (doodle: Doodle, point: DoodlePoint2D, shape: Doodle
     },
     // 路径
     [doodle.tools.path]: (point, shape, buffer) => {
-      return pointInPolygon([point.x, point.y], groupPairs(shape.pos))
+      return pointInFlatPolygon(shape.pos, point.x, point.y)
     },
     // 闭合路径
     [doodle.tools.closed_path]: (point, shape, buffer) => {
-      return pointInPolygon([point.x, point.y], groupPairs(shape.pos))
+      return pointInFlatPolygon(shape.pos, point.x, point.y)
     },
     // 直线
     [doodle.tools.line]: (point, shape, buffer) => {
@@ -97,7 +114,9 @@ export const pointInShape = (doodle: Doodle, point: DoodlePoint2D, shape: Doodle
     // 点
     [doodle.tools.point]: (point, shape, buffer) => {},
   }
-  return shapeTypePointInShapeFuncMap[shape.type](point, shape, buffer)
+  // move/point intentionally return undefined (v1 behaviour); the public
+  // signature has always been boolean and all call sites use truthiness.
+  return shapeTypePointInShapeFuncMap[shape.type](point, shape, buffer) as boolean
 }
 
 // 获取shape的面积
@@ -168,10 +187,12 @@ export const isPolygonToolToStartPointTooClose = (doodle: Doodle): boolean => {
     return false
   }
   return (
-    lineLength([
-      [doodle.tempShape.pos[0], doodle.tempShape.pos[1]],
-      [doodle.mouse.dx, doodle.mouse.dy],
-    ]) <
+    segmentLength(
+      doodle.tempShape.pos[0],
+      doodle.tempShape.pos[1],
+      doodle.mouse.dx,
+      doodle.mouse.dy,
+    ) <
     14 / doodle.scale
   )
 }
@@ -334,10 +355,7 @@ export const getHoverAnchor = (doodle: Doodle): DoodlePoint2D | null => {
   }
   for (const v of doodle.anchors) {
     if (
-      lineLength([
-        [v.x, v.y],
-        [doodle.mouse.dx, doodle.mouse.dy],
-      ]) <
+      segmentLength(v.x, v.y, doodle.mouse.dx, doodle.mouse.dy) <
       (doodle.anchorRadius + 2) / doodle.scale
     ) {
       return v
