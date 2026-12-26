@@ -56,7 +56,7 @@ function buildReadme(lang) {
     ? {
         install: "从 npm 安装",
         installColon: "：",
-        contribution: `贡献：${AUTHOR} — Doodle 作者与主要开发者`,
+        contribution: `贡献：${AUTHOR}`,
         links: `[在线文档](${DOCS_URL}) · [在线 Demo](${DEMO_URL}) · [GitHub](${GITHUB_URL}) · [English README](./README.en.md)`,
         toc: c.tocTitle,
         methodCols: ["方法", "说明"],
@@ -67,7 +67,7 @@ function buildReadme(lang) {
     : {
         install: "Install from npm",
         installColon: ":",
-        contribution: `Contribution: ${AUTHOR} — author and primary developer of Doodle`,
+        contribution: `Contribution: ${AUTHOR}`,
         links: `[Documentation](${DOCS_URL}) · [Live demo](${DEMO_URL}) · [GitHub](${GITHUB_URL}) · [中文 README](./README.md)`,
         toc: c.tocTitle,
         methodCols: ["Method", "Description"],
@@ -80,8 +80,6 @@ function buildReadme(lang) {
   parts.push(`# Doodle ${zh ? "开发者文档" : "Developer Docs"}`)
   parts.push("")
   parts.push(c.lead)
-  parts.push("")
-  parts.push(`> ${L.contribution}`)
   parts.push("")
   parts.push(`[![npm version](https://img.shields.io/npm/v/@wtsml/doodle.svg)](${NPM_URL}) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![types](https://img.shields.io/badge/types-TypeScript-3178c6.svg)](https://www.typescriptlang.org/)`)
   parts.push("")
