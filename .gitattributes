@@ -1,0 +1,3 @@
+# Build artifacts: keep generated bundles out of GitHub language statistics.
+docs/** linguist-generated=true
+doodle-dist/*.js linguist-generated=true
