@@ -176,7 +176,7 @@ doodle.setMode(doodle.tools.rect)   // keys: move / rect / polygon / circle / el
 | `pos` | Array layout from the table above, in image pixels. |
 | `color` | CSS color string (hex / rgb, etc.); parseColor normalizes it. |
 | `readonly` | Optional boolean for per-shape read-only control. |
-| `tag` | Optional string rendering a rounded pill above the shape (colored dot + border + leader); lines and arrows anchor at the midpoint. updateShape can change or remove it. |
+| `tag` | Optional string displayed in a rounded pill with a colored dot, border and leader. After mirroring, the tag stays at the visible top-left of a rectangle, the top of a circle or ellipse, or the midpoint of a line or arrow. Use updateShape to change or remove it. |
 
 ### Common methods
 
@@ -336,7 +336,7 @@ node doodle/tests/point-cloud.test.ts
 pnpm test:types
 ```
 
-- core-utils.test.ts contains 10 checks: cloneDeep (nested data, shared references, cycles, built-ins, proxies, own __proto__); pointInFlatPolygon against the geometric 2.5.5 reference on random and boundary inputs (vertices, edges, odd trailing values, empty / degenerate rings); segmentLength and its geometry.ts call sites.
+- The 12 checks in core-utils.test.ts cover tag placement after mirroring and rotation, cloneDeep (nested data, shared references, cycles, built-ins, proxies, own __proto__), pointInFlatPolygon against the geometric 2.5.5 reference on random and boundary inputs (vertices, edges, odd trailing values, empty or degenerate rings), and segmentLength and its geometry.ts call sites.
 - point-cloud.test.ts contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.
 - tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.
 - pnpm typecheck runs vue-tsc across the library, Vue templates, demo site and scripts. The library build compiles with tsc -p tsconfig.lib.json into .build-lib/, then Rollup bundles doodle-dist/.

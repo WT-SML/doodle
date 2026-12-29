@@ -216,7 +216,7 @@ export const docsContent: Record<Lang, DocsContent> = {
         { name: "pos", desc: "按上表的数组结构，坐标为图像像素。" },
         { name: "color", desc: "CSS 颜色字符串（hex / rgb 等）；写入前可由 parseColor 解析。" },
         { name: "readonly", desc: "可选 boolean；单个 shape 的只读控制。" },
-        { name: "tag", desc: "可选字符串；在 shape 上方渲染圆角标签（彩色圆点 + 描边 + 引导线），直线 / 箭头挂在中点；updateShape 可修改或删除。" },
+        { name: "tag", desc: "可选字符串，在图形上方显示圆角标签（彩色圆点、描边和引导线）。镜像后仍按屏幕方向定位，矩形取左上角，圆和椭圆取顶部，直线和箭头取中点。可用 updateShape 修改或删除。" },
       ],
       methodsTitle: "常用方法",
       methods: [
@@ -334,7 +334,7 @@ export const docsContent: Record<Lang, DocsContent> = {
       codeTitle: "本地复跑",
       code: "pnpm test\npnpm typecheck\n\n# 也可单独执行\nnode --test doodle/tests/core-utils.test.ts\nnode doodle/tests/point-cloud.test.ts\npnpm test:types",
       notes: [
-        "core-utils.test.ts 共 10 项：cloneDeep 的深拷贝 / 共享引用 / 循环 / 内建类型 / 代理 / `__proto__` 自有属性；pointInFlatPolygon 与 geometric 2.5.5 参考实现的随机及边界差分（顶点、边、奇数尾项、空 / 退化多边形）；segmentLength 与 geometry.ts 调用点。",
+        "core-utils.test.ts 的 12 项测试覆盖镜像和旋转后的标签定位、cloneDeep（共享引用、循环、内建类型、代理、`__proto__` 自有属性）、pointInFlatPolygon 与 geometric 2.5.5 参考实现的随机及边界差分（顶点、边、奇数尾项、空或退化多边形），以及 segmentLength 和它在 geometry.ts 中的调用。",
         "point-cloud.test.ts 共 13 项：LOD count 守恒 / 质心 / 众数、top-K、颜色输入、hit vs 暴力、任意 bounds、空 / 单点、确定性、exact.cats、filter / sourceIndex、query / where / 分页 / 直方图。",
         "tsconfig.types.json 对 doodle/tests/types.test.ts 做严格模式检查，覆盖配置项、标注 / 点云 API、查询与事件回调签名。",
         "pnpm typecheck 使用 vue-tsc 检查库、Vue 组件模板、演示站与脚本；库构建先执行 tsc -p tsconfig.lib.json 生成 .build-lib/，再由 Rollup 打包到 doodle-dist/。",
@@ -469,7 +469,7 @@ export const docsContent: Record<Lang, DocsContent> = {
         { name: "pos", desc: "Array layout from the table above, in image pixels." },
         { name: "color", desc: "CSS color string (hex / rgb, etc.); parseColor normalizes it." },
         { name: "readonly", desc: "Optional boolean for per-shape read-only control." },
-        { name: "tag", desc: "Optional string rendering a rounded pill above the shape (colored dot + border + leader); lines and arrows anchor at the midpoint. updateShape can change or remove it." },
+        { name: "tag", desc: "Optional string displayed in a rounded pill with a colored dot, border and leader. After mirroring, the tag stays at the visible top-left of a rectangle, the top of a circle or ellipse, or the midpoint of a line or arrow. Use updateShape to change or remove it." },
       ],
       methodsTitle: "Common methods",
       methods: [
@@ -587,7 +587,7 @@ export const docsContent: Record<Lang, DocsContent> = {
       codeTitle: "Reproduce locally",
       code: "pnpm test\npnpm typecheck\n\n# or run individually\nnode --test doodle/tests/core-utils.test.ts\nnode doodle/tests/point-cloud.test.ts\npnpm test:types",
       notes: [
-        "core-utils.test.ts contains 10 checks: cloneDeep (nested data, shared references, cycles, built-ins, proxies, own __proto__); pointInFlatPolygon against the geometric 2.5.5 reference on random and boundary inputs (vertices, edges, odd trailing values, empty / degenerate rings); segmentLength and its geometry.ts call sites.",
+        "The 12 checks in core-utils.test.ts cover tag placement after mirroring and rotation, cloneDeep (nested data, shared references, cycles, built-ins, proxies, own __proto__), pointInFlatPolygon against the geometric 2.5.5 reference on random and boundary inputs (vertices, edges, odd trailing values, empty or degenerate rings), and segmentLength and its geometry.ts call sites.",
         "point-cloud.test.ts contains 13 checks: LOD conservation / centroid / mode, top-K, color inputs, hit vs brute force, arbitrary bounds, empty / single point, determinism, exact.cats, filter / sourceIndex, query / where / pagination / histograms.",
         "tsconfig.types.json type-checks doodle/tests/types.test.ts in strict mode, covering options, annotation / point-cloud APIs, query shapes and callback signatures.",
         "pnpm typecheck runs vue-tsc across the library, Vue templates, demo site and scripts. The library build compiles with tsc -p tsconfig.lib.json into .build-lib/, then Rollup bundles doodle-dist/.",

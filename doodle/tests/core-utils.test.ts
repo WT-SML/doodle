@@ -1,9 +1,9 @@
-// Node self-check for the small utilities that replaced lodash.cloneDeep and
-// geometric: clone-deep.ts, pointInFlatPolygon and segmentLength.
+// Node self-checks for tag placement, deep cloning and geometry helpers.
 import test from "node:test"
 import assert from "node:assert/strict"
 import { cloneDeep } from "../clone-deep.ts"
 import { getHoverAnchor, isPolygonToolToStartPointTooClose, pointInFlatPolygon, pointInShape, segmentLength } from "../geometry.ts"
+import { tagAnchorCss } from "../overlay.ts"
 
 // Reference ray-casting implementation (same algorithm geometric 2.5.5 uses on
 // an array of [x, y] pairs). Used only to prove the flat-array version is
@@ -59,6 +59,37 @@ const TOOLS = {
   arrow_line: "arrow_line",
   point: "point",
 } as const
+
+test("tag anchors stay on the visible top or top-left across all mirror combinations", () => {
+  for (const m00 of [2, -2]) {
+    for (const m11 of [2, -2]) {
+      const camera = { m00, m01: 0, m10: 0, m11, tx: 300, ty: 200 }
+      const center = { x: 300 + m00 * 30, y: 200 + m11 * 20 }
+      const top = { x: center.x, y: center.y - 20 }
+      const left = { x: center.x - 40, y: top.y }
+      assert.deepEqual(tagAnchorCss({ type: "rect", pos: [10, 10, 40, 20] }, camera), left)
+      assert.deepEqual(tagAnchorCss({ type: "rect", pos: [50, 30, -40, -20] }, camera), left)
+      assert.deepEqual(tagAnchorCss({ type: "circle", pos: [30, 20, 10] }, camera), top)
+      assert.deepEqual(tagAnchorCss({ type: "ellipse", pos: [30, 20, 20, 10] }, camera), top)
+      for (const type of ["polygon", "path", "closed_path"] as const) {
+        assert.deepEqual(tagAnchorCss({ type, pos: [10, 10, 50, 10, 50, 30, 10, 30] }, camera), left)
+      }
+      for (const type of ["line", "arrow_line"] as const) {
+        assert.deepEqual(tagAnchorCss({ type, pos: [10, 10, 50, 30] }, camera), center)
+      }
+      assert.deepEqual(tagAnchorCss({ type: "point", pos: [30, 20] }, camera), center)
+    }
+  }
+})
+
+test("tag anchors handle rotation and floating-point noise from a 180° flip", () => {
+  const halfTurn = { m00: -1, m01: -1e-12, m10: 1e-12, m11: -1, tx: 100, ty: 100 }
+  const corner = tagAnchorCss({ type: "rect", pos: [10, 10, 40, 20] }, halfTurn)
+  assert.ok(corner && Math.abs(corner.x - 50) < 1e-6 && Math.abs(corner.y - 70) < 1e-6)
+
+  const quarterTurn = { m00: 0, m01: -1, m10: 1, m11: 0, tx: 100, ty: 100 }
+  assert.deepEqual(tagAnchorCss({ type: "ellipse", pos: [30, 20, 20, 10] }, quarterTurn), { x: 80, y: 110 })
+})
 
 test("cloneDeep: nested shapes and arrays are independent copies", () => {
   const raw = {

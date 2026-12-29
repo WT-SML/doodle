@@ -19,8 +19,8 @@
 //                    strokeWidth, pointRadius, anchorRadius, cloudHover, cssW, cssH })
 //   overlay.destroy()
 import { colorToRgba } from "./color.ts"
-import { roundPathCorners } from "./shape-utils.ts"
-import type { DoodleShape } from "./types.ts"
+import { roundPathCorners, worldToCss, type AffineCamera } from "./shape-utils.ts"
+import type { DoodlePoint2D, DoodleShape } from "./types.ts"
 
 const DEFAULTS = {
   strokeWidth: 2,
@@ -89,50 +89,48 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath()
 }
 
-/** World-space anchor point used to hang a shape's tag (near its top/top-left). */
-function tagAnchorOf(shape) {
+/** Pick the visible top of the shape in CSS pixels, after rotation and mirroring. */
+export function tagAnchorCss(shape: DoodleShape, camera: AffineCamera): DoodlePoint2D | null {
   const pos = shape && shape.pos
   if (!pos || typeof pos.length !== "number") return null
   const t = shape.type
-  if (t === "rect") {
-    if (pos.length < 4) return null
-    let x = +pos[0]
-    let y = +pos[1]
-    let w = +pos[2]
-    let h = +pos[3]
-    if (w < 0) {
-      x += w
-      w = -w
-    }
-    if (h < 0) {
-      y += h
-      h = -h
-    }
-    return { x, y }
-  }
-  if (t === "circle") {
-    if (pos.length < 3) return null
-    return { x: +pos[0], y: +pos[1] - Math.abs(+pos[2]) }
-  }
-  if (t === "ellipse") {
-    if (pos.length < 4) return null
-    return { x: +pos[0], y: +pos[1] - Math.abs(+pos[3]) }
+  if (t === "circle" || t === "ellipse") {
+    if (pos.length < (t === "circle" ? 3 : 4)) return null
+    const rx = Math.abs(pos[2])
+    const ry = t === "circle" ? rx : Math.abs(pos[3])
+    // Screen y on the rim is center.y + u*cos(a) + v*sin(a).
+    // Its minimum occurs at (cos(a), sin(a)) = -(u, v) / hypot(u, v).
+    const u = camera.m10 * rx
+    const v = camera.m11 * ry
+    const radiusY = Math.hypot(u, v)
+    if (radiusY === 0) return worldToCss(camera, pos[0], pos[1])
+    return worldToCss(camera, pos[0] - rx * (u / radiusY), pos[1] - ry * (v / radiusY))
   }
   if (t === "point") {
     if (pos.length < 2) return null
-    return { x: +pos[0], y: +pos[1] }
+    return worldToCss(camera, pos[0], pos[1])
   }
   if (t === "line" || t === "arrow_line") {
     if (pos.length < 4) return null
-    return { x: (+pos[0] + +pos[2]) / 2, y: (+pos[1] + +pos[3]) / 2 }
+    return worldToCss(camera, (+pos[0] + +pos[2]) / 2, (+pos[1] + +pos[3]) / 2)
   }
-  // polygon / closed_path / path: topmost vertex (ties -> leftmost)
-  let best = null
-  for (let i = 0; i + 1 < pos.length; i += 2) {
-    const x = +pos[i]
-    const y = +pos[i + 1]
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
-    if (!best || y < best.y || (y === best.y && x < best.x)) best = { x, y }
+
+  let vertices = pos
+  if (t === "rect") {
+    if (pos.length < 4) return null
+    const x = Number(pos[0])
+    const y = Number(pos[1])
+    const x2 = x + Number(pos[2])
+    const y2 = y + Number(pos[3])
+    vertices = [x, y, x2, y, x2, y2, x, y2]
+  }
+  // Prefer the leftmost of equally high vertices, allowing for 180° rotation roundoff.
+  const epsilon = 1e-6
+  let best: DoodlePoint2D | null = null
+  for (let i = 0; i + 1 < vertices.length; i += 2) {
+    const p = worldToCss(camera, vertices[i], vertices[i + 1])
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
+    if (!best || p.y < best.y - epsilon || (Math.abs(p.y - best.y) <= epsilon && p.x < best.x)) best = p
   }
   return best
 }
@@ -460,13 +458,12 @@ export class EditOverlay {
         const text = shape.tag == null ? "" : String(shape.tag).trim()
         if (!text || seen.has(shape.id)) continue
         seen.add(shape.id)
-        const anchor = tagAnchorOf(shape)
+        const anchor = tagAnchorCss(shape, camera)
         if (!anchor) continue
-        const sx = camera.m00 * anchor.x + camera.m01 * anchor.y + camera.tx
-        let sy = camera.m10 * anchor.x + camera.m11 * anchor.y + camera.ty
-        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue
         const isPoint = shape.type === "point"
-        if (isPoint) sy -= pr
+        const sx = anchor.x
+        const sy = anchor.y - (isPoint ? pr : 0)
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue
         if (viewW > 0 && (sx < -180 || sx > viewW + 180 || sy < -90 || sy > viewH + 90)) continue
 
         const color = shape.color || dflt

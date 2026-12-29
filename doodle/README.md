@@ -148,7 +148,7 @@ OSD `zoomTo(zoom, refPoint, immediately)` 的 `refPoint` 会保持屏幕位置�
 
 | 命令 | 覆盖 |
 | --- | --- |
-| `node --test doodle/tests/core-utils.test.ts` | 深拷贝 / 几何工具 **10 项**：共享引用 / 循环 / 内建类型 / Proxy / `__proto__`；`pointInFlatPolygon` 对 geometric 参考实现的随机 + 边界差分；`segmentLength` 调用点 |
+| `node --test doodle/tests/core-utils.test.ts` | **12 项**，覆盖镜像和旋转后的标签定位、深拷贝（共享引用 / 循环 / 内建类型 / Proxy / `__proto__`）、`pointInFlatPolygon` 对 geometric 参考实现的随机与边界差分，以及 `segmentLength` 调用点 |
 | `node doodle/tests/point-cloud.test.ts` | 纯 Node 数据层 **13 项**（含 cats / filter / sourceIndex / query / where / histogram） |
 | `pnpm test:types` | `tsc -p tsconfig.types.json`：公开类型声明严格检查（配置、标注 / 点云 API、查询与回调、`OpenSeadragon` 导出） |
 | `pnpm typecheck` | `vue-tsc --noEmit -p tsconfig.json`：库、演示站 / Vue 模板、脚本全量类型检查 |
